@@ -23,8 +23,8 @@
 ProxyBridge is a free, open-source proxy client (Proxifier alternative) for **Windows**, **macOS**, **Linux**, **iOS** and **Android**. It forces the applications you choose to use a SOCKS5 or HTTP proxy for their TCP and UDP traffic, even apps with no proxy settings or that ignore them, with no changes to the app.
 
 > [!TIP]
-> **ProxyBridge routes your traffic - [InterceptSuite](https://interceptsuite.com) lets you see inside it.**
-> Full MITM proxy with SSL/TLS inspection, live request editing, scripting, and support for TCP, UDP, StartTLS, DTLS, QUIC and more. Built by the same team. [**Try InterceptSuite →**](https://interceptsuite.com)
+> **ProxyBridge routes your traffic - [InterceptSuite](https://interceptsuite.com/?utm_source=proxybridge) lets you see inside it.**
+> Full MITM proxy with SSL/TLS inspection, live request editing, scripting, and support for TCP, UDP, StartTLS, DTLS, QUIC and more. Built by the same team. [**Try InterceptSuite →**](https://interceptsuite.com/?utm_source=proxybridge)
 
 ## Table of Contents
 
@@ -86,7 +86,7 @@ The iOS app is still in testing, so there is no public release for it yet. You c
 
 ## Inspect redirected traffic with InterceptSuite
 
-**[InterceptSuite](https://interceptsuite.com)** is a cross-platform MITM proxy for inspecting, intercepting, and modifying network traffic. Use ProxyBridge to redirect application or system traffic to InterceptSuite's SOCKS5 proxy and inspect supported protocols in real time.
+**[InterceptSuite](https://interceptsuite.com/?utm_source=proxybridge)** is a cross-platform MITM proxy for inspecting, intercepting, and modifying network traffic. Use ProxyBridge to redirect application or system traffic to InterceptSuite's SOCKS5 proxy and inspect supported protocols in real time.
 
 With InterceptSuite, you can:
 
@@ -98,7 +98,7 @@ With InterceptSuite, you can:
 
 **ProxyBridge gets the traffic to the proxy. InterceptSuite gives you the tools to inspect and work with it.**
 
-[**Start your free trial — no credit card required →**](https://interceptsuite.com)
+[**Start your free trial — no credit card required →**](https://interceptsuite.com/?utm_source=proxybridge)
 
 ## License
 

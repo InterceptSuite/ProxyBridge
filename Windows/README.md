@@ -2,8 +2,8 @@
 
 Universal proxy client for Windows applications - route any application through SOCKS5/HTTP proxies without modifying the application.
 
-> **ProxyBridge is a proxy client - it routes your traffic. [InterceptSuite](https://interceptsuite.com) is the MITM SOCKS5 proxy server that lets you inspect it.**
-> Point ProxyBridge at InterceptSuite to intercept TCP, UDP, StartTLS, DTLS and TLS traffic from any application. [**Try InterceptSuite →**](https://interceptsuite.com)
+> **ProxyBridge is a proxy client - it routes your traffic. [InterceptSuite](https://interceptsuite.com/?utm_source=proxybridge) is the MITM SOCKS5 proxy server that lets you inspect it.**
+> Point ProxyBridge at InterceptSuite to intercept TCP, UDP, StartTLS, DTLS and TLS traffic from any application. [**Try InterceptSuite →**](https://interceptsuite.com/?utm_source=proxybridge)
 
 ## Table of Contents
 
@@ -498,9 +498,9 @@ cl /O2 /W4 /D_WIN32_WINNT=0x0601 /DNDEBUG /GS /guard:cf ^
 
 ## InterceptSuite
 
-ProxyBridge routes your traffic through a SOCKS5 or HTTP proxy. **[InterceptSuite](https://interceptsuite.com)** is the MITM SOCKS5 proxy server to pair it with - intercept and analyze TCP, UDP, StartTLS, DTLS, TLS traffic from any application without modifying it.
+ProxyBridge routes your traffic through a SOCKS5 or HTTP proxy. **[InterceptSuite](https://interceptsuite.com/?utm_source=proxybridge)** is the MITM SOCKS5 proxy server to pair it with - intercept and analyze TCP, UDP, StartTLS, DTLS, TLS traffic from any application without modifying it.
 
-[**Try InterceptSuite →**](https://interceptsuite.com)
+[**Try InterceptSuite →**](https://interceptsuite.com/?utm_source=proxybridge)
 
 ## License
 
