@@ -914,6 +914,14 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             HMENU pm = CreatePopupMenu();
             AppendMenuW(pm, MF_STRING, IDM_TRAY_SHOW, T(S_TRAY_SHOW));
             AppendMenuW(pm, MF_STRING | (g_proxyEnabled ? MF_CHECKED : MF_UNCHECKED), IDM_PROXY_ENABLE, T(S_M_ENABLE));
+            if (g_profCount > 1)   // same ids as Profile > Switch, so WM_COMMAND handles both
+            {
+                HMENU sw = CreatePopupMenu();
+                for (int i = 0; i < g_profCount; i++)
+                    AppendMenuW(sw, MF_STRING | (_wcsicmp(g_profNames[i], g_activeProfile) == 0 ? MF_CHECKED : 0),
+                                (UINT_PTR)(IDM_PROFILE_SWITCH_BASE + i), g_profNames[i]);
+                AppendMenuW(pm, MF_POPUP, (UINT_PTR)sw, T(S_M_SWITCH));   // freed with pm
+            }
             AppendMenuW(pm, MF_SEPARATOR, 0, NULL);
             AppendMenuW(pm, MF_STRING, IDM_TRAY_EXIT, T(S_TRAY_EXIT));
             SetForegroundWindow(hwnd);
