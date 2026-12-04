@@ -370,6 +370,8 @@ static void BuildMainMenu(HWND hwnd)
     AppendMenuW(proxy, MF_STRING, IDM_PROXY_SETTINGS, T(S_M_PROXY_SETTINGS));
     AppendMenuW(proxy, MF_STRING, IDM_PROXY_RULES,    T(S_M_PROXY_RULES));
     AppendMenuW(proxy, MF_STRING, IDM_LOG_FILTERS,    T(S_M_LOGFILTERS));
+    AppendMenuW(proxy, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(proxy, MF_STRING, IDM_TRAY_EXIT,      T(S_M_EXIT));
     AppendTopMenu(bar, proxy, T(S_M_PROXY));
 
     HMENU profile = CreatePopupMenu();
@@ -1248,9 +1250,14 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmd, int show)
     // Silent update check on startup (opt-out via the notification's "Don't Ask Again").
     if (PB_GetCheckUpdates()) UpdStartCheck(g_hMain, FALSE);
 
+    // Ctrl+Q only fires while this window is the active one, so it cannot clash with other apps.
+    ACCEL quit = { FCONTROL | FVIRTKEY, 'Q', IDM_TRAY_EXIT };
+    HACCEL accel = CreateAcceleratorTableW(&quit, 1);
+
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0)
     {
+        if (TranslateAcceleratorW(g_hMain, accel, &msg)) continue;
         if (IsDialogMessageW(g_hMain, &msg)) continue;
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
