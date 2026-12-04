@@ -75,6 +75,17 @@ UINT16 g_local_relay_port = LOCAL_PROXY_PORT;
 LogCallback g_log_callback = NULL;
 ConnectionCallback g_connection_callback = NULL;
 
+// The destination shown in the Connections log: "name (ip)" when the DNS snoop cache knows the name
+// (issue #247), else just the IP. ip6 is NULL for IPv4 (ip4 is in network order, as the cache keys it).
+static const char *log_destination(char *out, size_t cch, const char *ip_text, const UINT8 *ip6, UINT32 ip4)
+{
+    char dom[256]; dom[0] = '\0';
+    BOOL have = ip6 ? dns_cache_lookup_v6(ip6, dom, sizeof(dom)) : dns_cache_lookup(ip4, dom, sizeof(dom));
+    if (!have || dom[0] == '\0') return ip_text;
+    snprintf(out, cch, "%s (%s)", dom, ip_text);
+    return out;
+}
+
 char  *g_pidtbl_buf = NULL;
 DWORD  g_pidtbl_cap = 0;
 
@@ -300,7 +311,7 @@ DWORD WINAPI packet_processor(LPVOID arg)
                                 if (action6u==RULE_ACTION_PROXY){PROXY_CONFIG*pc=find_proxy_config(pcid6u);if(pc)snprintf(pinfo,sizeof(pinfo),"Proxy %s://%s:%d (UDP)",pc->type==PROXY_TYPE_HTTP?"HTTP":"SOCKS5",pc->host,pc->port);else snprintf(pinfo,sizeof(pinfo),"Proxy (UDP)");}
                                 else if(action6u==RULE_ACTION_DIRECT) snprintf(pinfo,sizeof(pinfo),"Direct (UDP)");
                                 else snprintf(pinfo,sizeof(pinfo),"Blocked (UDP)");
-                                g_connection_callback(extract_filename(pname),pid6u,dstr,dp,pinfo);
+                                char dl[320]; g_connection_callback(extract_filename(pname),pid6u,log_destination(dl,sizeof(dl),dstr,(const UINT8*)ipv6_header->DstAddr,0),dp,pinfo);
                                 if(g_traffic_logging_enabled) add_logged_connection(pid6u,v6key,dp,action6u);
                             }
                         }
@@ -510,7 +521,8 @@ DWORD WINAPI packet_processor(LPVOID arg)
                                 snprintf(proxy_info, sizeof(proxy_info), "Blocked");
 
                             const char *display_name = extract_filename(process_name);
-                            g_connection_callback(display_name, pid6, dest_ip_str, dp, proxy_info);
+                            char dl[320];
+                            g_connection_callback(display_name, pid6, log_destination(dl, sizeof(dl), dest_ip_str, d6, 0), dp, proxy_info);
 
                             if (g_traffic_logging_enabled)
                                 add_logged_connection(pid6, v6key, dp, action6);
@@ -704,7 +716,8 @@ DWORD WINAPI packet_processor(LPVOID arg)
                                 }
 
                                 const char* display_name = extract_filename(process_name);
-                                g_connection_callback(display_name, pid, dest_ip_str, dest_port, proxy_info);
+                                char dl[320];
+                                g_connection_callback(display_name, pid, log_destination(dl, sizeof(dl), dest_ip_str, NULL, dest_ip), dest_port, proxy_info);
 
                                 if (g_traffic_logging_enabled)
                                 {
@@ -956,7 +969,8 @@ DWORD WINAPI packet_processor(LPVOID arg)
                             }
 
                             const char* display_name = extract_filename(process_name);
-                            g_connection_callback(display_name, pid, dest_ip_str, orig_dest_port, proxy_info);
+                            char dl[320];
+                            g_connection_callback(display_name, pid, log_destination(dl, sizeof(dl), dest_ip_str, NULL, orig_dest_ip), orig_dest_port, proxy_info);
 
                             if (g_traffic_logging_enabled)
                             {

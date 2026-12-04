@@ -218,7 +218,12 @@ static void PBConnCb(const char* proc, DWORD pid, const char* ip, unsigned short
         const wchar_t* proto  = (info && strstr(info, "(UDP)")) ? L"UDP" : L"TCP";
         const wchar_t* action = (info && _strnicmp(info, "Direct", 6) == 0) ? L"Direct"
                               : (info && _strnicmp(info, "Block",  5) == 0) ? L"Blocked" : L"Proxy";
-        if (!PassesLogFilters(wp ? wp : L"", wi ? wi : L"", wport, proto, action))
+        // the engine sends "name (ip)" when it knows the name: the IP filter must still see the bare IP
+        const wchar_t* fip = wi ? wi : L"";
+        const wchar_t* open = wcsrchr(fip, L'(');
+        wchar_t ipOnly[64];
+        if (open && open > fip && open[-1] == L' ') { lstrcpynW(ipOnly, open + 1, 64); size_t l = wcslen(ipOnly); if (l && ipOnly[l - 1] == L')') ipOnly[l - 1] = 0; fip = ipOnly; }
+        if (!PassesLogFilters(wp ? wp : L"", fip, wport, proto, action))
         { free(wp); free(wi); free(wf); return; }
     }
     wchar_t ts[16]; GetTimePrefix(ts, 16);
