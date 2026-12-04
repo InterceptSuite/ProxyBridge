@@ -54,6 +54,7 @@ BEGIN
     PUSHBUTTON      "Edit...",    IDC_SV_EDIT,   394,  28, 58, 15
     PUSHBUTTON      "Remove",     IDC_SV_REMOVE, 394,  48, 58, 15
     PUSHBUTTON      "Proxy Test", IDC_SV_CHECK,  394,  72, 58, 15
+    PUSHBUTTON      "Set Default", IDC_SV_DEFAULT, 394,  92, 58, 15
     DEFPUSHBUTTON   "Close",      IDCANCEL,      394, 179, 58, 15
 END
 

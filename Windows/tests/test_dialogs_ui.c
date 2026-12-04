@@ -69,8 +69,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmd, int show)
       Get(IDC_RE_HOSTS, t, 2048);  CHECK(!wcscmp(t, L"10.*.*.*;\r\ngithub.com;\r\n*.google.com"));        /* one entry per line in the editor */
       Get(IDC_RE_PORTS, t, 2048);  CHECK(!wcscmp(t, L"80;443"));
       CHECK(Checked(IDC_RE_ENABLED) && Checked(IDC_RE_LOCALHOST));
-      CHECK(ComboCount(IDC_RE_ACTION) == 2 + g_profile.cfgCount);                                          /* Direct, Block, one per proxy */
-      CHECK(ComboSel(IDC_RE_ACTION) == 3);                                                                 /* proxy #2 (stored id 2) */
+      CHECK(ComboCount(IDC_RE_ACTION) == 3 + g_profile.cfgCount);                                          /* Direct, Block, Default, one per proxy */
+      CHECK(ComboSel(IDC_RE_ACTION) == 4);                                                                 /* proxy #2 (stored id 2) */
       CHECK(Visible(IDC_RE_LOCALHOST) && Visible(IDC_RE_EX_LOCAL));                                         /* a proxy is selected: the option is shown */
       Combo(IDC_RE_ACTION, 0);  CHECK(!Visible(IDC_RE_LOCALHOST) && !Visible(IDC_RE_EX_LOCAL));            /* Direct: hidden */
       Combo(IDC_RE_ACTION, 1);  CHECK(!Visible(IDC_RE_LOCALHOST));                                          /* Block: hidden */
@@ -80,11 +80,20 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmd, int show)
       Set(IDC_RE_NAME, L"");
       Set(IDC_RE_HOSTS, L"  a.com ;\r\n b.org ,\r\n\r\n 10.0.0.0\r\n");
       Set(IDC_RE_PORTS, L"");
-      Combo(IDC_RE_ACTION, 3);
+      Combo(IDC_RE_ACTION, 4);
       SendMessageW(g_dlg, WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED), (LPARAM)GetDlgItem(g_dlg, IDOK));
       CHECK(!wcscmp(r.name, L"ProxyBridge Rule"));                                                         /* empty name gets the default */
       CHECK(!wcscmp(r.hosts, L"a.com;b.org;10.0.0.0"));                                                    /* blanks, line breaks and empty entries removed */
       CHECK(!wcscmp(r.ports, L"*") && !wcscmp(r.action, L"PROXY") && r.cfgStoredId == 2 && r.localhost == 1 && r.enabled == 1);
+      DestroyWindow(g_dlg); }
+
+    /* "Default" (item 2) is saved as a proxy rule with stored id 0, and opens selected again */
+    { PBRule r; ZeroMemory(&r, sizeof r); lstrcpynW(r.proc, L"x.exe", 256); lstrcpynW(r.hosts, L"*", PB_HOSTS_MAX); lstrcpynW(r.ports, L"*", 128); lstrcpynW(r.proto, L"TCP", 8);
+      lstrcpynW(r.action, L"PROXY", 16); r.cfgStoredId = 0; r.enabled = 1;
+      g_dlg = OpenRuleEditor(&r);
+      CHECK(ComboSel(IDC_RE_ACTION) == 2);
+      SendMessageW(g_dlg, WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED), (LPARAM)GetDlgItem(g_dlg, IDOK));
+      CHECK(!wcscmp(r.action, L"PROXY") && r.cfgStoredId == 0);
       DestroyWindow(g_dlg); }
 
     /* line breaks after a ';' are formatting only */

@@ -171,6 +171,8 @@ static const wchar_t* ProtoName(int i)  { return i == 1 ? L"UDP" : i == 2 ? L"BO
 // forward decls
 static void SaveActive(void);
 static UINT32 ResolveNativeCfg(UINT32 storedId);
+static UINT32 EffectiveDefaultCfg(void);
+static void ResyncDefaultRules(void);
 static void ApplyConfigs(void);
 static void ApplyRules(void);
 static void UnapplyProfile(void);
@@ -234,8 +236,19 @@ static void PBConnCb(const char* proc, DWORD pid, const char* ip, unsigned short
 // profile apply / persist
 static void SaveActive(void) { PB_ProfileSave(g_activeProfile, &g_profile); }
 
+static UINT32 EffectiveDefaultCfg(void) { return PB_EffectiveDefaultCfg(&g_profile); }
+
+// Send the rules that follow the default again, after the default (or the server list) changed.
+static void ResyncDefaultRules(void)
+{
+    for (int i = 0; i < g_profile.ruleCount; i++)
+        if (_wcsicmp(g_profile.rule[i].action, L"PROXY") == 0 && g_profile.rule[i].cfgStoredId == 0 && g_profile.rule[i].nativeId)
+            EngineEditRule(&g_profile.rule[i]);
+}
+
 static UINT32 ResolveNativeCfg(UINT32 storedId)
 {
+    if (storedId == 0) storedId = EffectiveDefaultCfg();
     for (int i = 0; i < g_profile.cfgCount; i++)
         if (g_profile.cfg[i].storedId == storedId) return g_profile.cfg[i].nativeId;
     return 0; // 0 => DLL uses first available config

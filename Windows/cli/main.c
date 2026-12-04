@@ -73,6 +73,7 @@ typedef struct {
 typedef struct {
     int         localhost_via_proxy;   // legacy global key; only the default for rules that lack their own
     int         traffic_logging;
+    uint32_t    default_config_id;     // server for rules with ProxyConfigId 0 ("Default"); the first server if missing
     PBProxyConfig configs[MAX_PROXY_CONFIGS];
     int         num_configs;
     PBRule      rules[MAX_RULES];
@@ -485,6 +486,7 @@ static bool load_profile(const char* path, PBProfile* prof)
 
     memset(prof, 0, sizeof(PBProfile));
     prof->localhost_via_proxy = jbool(json, "LocalhostViaProxy",        false) ? 1 : 0;
+    prof->default_config_id   = (uint32_t)jint(json, "DefaultProxyConfigId", 0);
     prof->traffic_logging     = jbool(json, "IsTrafficLoggingEnabled",  true)  ? 1 : 0;
 
     // ── ProxyConfigs ──────────────────────────────────────────────────────────
@@ -1098,8 +1100,9 @@ int main(int argc, char* argv[])
         // Resolve which DLL proxy config id to use for PROXY action rules
         if (r->action == 0 && id_map_n > 0)
         {
+            uint32_t want = r->proxy_config_id ? r->proxy_config_id : prof.default_config_id;
             for (int j = 0; j < id_map_n; j++)
-                if (id_map[j].profile_id == r->proxy_config_id)
+                if (id_map[j].profile_id == want)
                     { dll_cfg_id = id_map[j].dll_id; break; }
             if (dll_cfg_id == 0)
                 dll_cfg_id = id_map[0].dll_id; // fallback: first config

@@ -311,6 +311,13 @@ UINT32 PB_AllocConfigId(PBProfile* p)
     return p->nextCfgId++;
 }
 
+UINT32 PB_EffectiveDefaultCfg(const PBProfile* p)
+{
+    for (int i = 0; i < p->cfgCount; i++)
+        if (p->cfg[i].storedId == p->defaultCfgId) return p->defaultCfgId;
+    return p->cfgCount ? p->cfg[0].storedId : 0;
+}
+
 void PB_ProfileLoad(const wchar_t* name, PBProfile* p)
 {
     PB_ProfileDefaults(p, name);
@@ -328,6 +335,7 @@ void PB_ProfileLoad(const wchar_t* name, PBProfile* p)
         p->logEveryConnection = json_bool(root, "LogEveryConnection", 0);
         p->closeToTray       = json_bool(root, "CloseToTray", 1);
         p->nextCfgId         = (UINT32)json_long(root, "NextProxyConfigId", 0);
+        p->defaultCfgId      = (UINT32)json_long(root, "DefaultProxyConfigId", 0);
         p->fontZoom          = (int)json_long(root, "FontZoom", 100);
         if (p->fontZoom < 60 || p->fontZoom > 300) p->fontZoom = 100;
         u2w(json_str(root, "Language", "en"), p->language, 8);
@@ -424,6 +432,8 @@ BOOL PB_ProfileSave(const wchar_t* name, const PBProfile* p)
     sb_put(&b, "  \"CloseToTray\": ");              sb_put(&b, p->closeToTray ? "true" : "false");       sb_put(&b, ",\n");
     { char zb[48]; _snprintf_s(zb, sizeof(zb), _TRUNCATE, "  \"FontZoom\": %d,\n", p->fontZoom); sb_put(&b, zb); }
     { char nb[64]; _snprintf_s(nb, sizeof(nb), _TRUNCATE, "  \"NextProxyConfigId\": %u,\n", (unsigned)(p->nextCfgId ? p->nextCfgId : 1)); sb_put(&b, nb); }
+
+    { char db[64]; _snprintf_s(db, sizeof(db), _TRUNCATE, "  \"DefaultProxyConfigId\": %u,\n", (unsigned)p->defaultCfgId); sb_put(&b, db); }
 
     sb_put(&b, "  \"ProxyConfigs\": [");
     for (int i = 0; i < p->cfgCount; i++)

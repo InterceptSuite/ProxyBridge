@@ -72,6 +72,7 @@
 #define IDC_SV_EDIT                303
 #define IDC_SV_REMOVE              304
 #define IDC_SV_CHECK               305
+#define IDC_SV_DEFAULT             306
 
 // Proxy Server (edit) sub-dialog
 #define IDD_SERVER                 320

@@ -113,7 +113,9 @@ static void RefreshServerList(HWND lv)
     {
         PBConfig* c = &g_profile.cfg[i];
         LVITEMW it; ZeroMemory(&it, sizeof(it));
-        it.mask = LVIF_TEXT; it.iItem = i; it.pszText = c->name[0] ? c->name : c->host;
+        wchar_t label[160];
+        _snwprintf_s(label, 160, _TRUNCATE, c->storedId == EffectiveDefaultCfg() ? L"%s (%s)" : L"%s", c->name[0] ? c->name : c->host, T(S_DEFAULT));
+        it.mask = LVIF_TEXT; it.iItem = i; it.pszText = label;
         ListView_InsertItem(lv, &it);
         ListView_SetItemText(lv, i, 1, c->host);
         ListView_SetItemText(lv, i, 2, c->port);
@@ -298,6 +300,7 @@ INT_PTR CALLBACK ServersDlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         SetDlgItemTextW(dlg, IDC_SV_EDIT,   T(S_BTN_EDITDOTS));
         SetDlgItemTextW(dlg, IDC_SV_REMOVE, T(S_BTN_REMOVE));
         SetDlgItemTextW(dlg, IDC_SV_CHECK,  T(S_BTN_CHECK));
+        SetDlgItemTextW(dlg, IDC_SV_DEFAULT, T(S_BTN_SETDEFAULT));
         SetDlgItemTextW(dlg, IDCANCEL,      T(S_BTN_CLOSE));
         InitDarkMode(dlg);
         InitServerList(GetDlgItem(dlg, IDC_SV_LIST));
@@ -330,7 +333,7 @@ INT_PTR CALLBACK ServersDlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
                 char h[256], u[256], p[256]; W2Ux(c.host, h, sizeof(h)); W2Ux(c.user, u, sizeof(u)); W2Ux(c.pass, p, sizeof(p));
                 UINT32 id = g_api.AddProxyConfig((_wcsicmp(c.type, L"HTTP") == 0) ? PB_PROXY_HTTP : PB_PROXY_SOCKS5,
                                                  h, (unsigned short)_wtoi(c.port), u, p, c.sendDomain ? TRUE : FALSE);
-                if (id > 0) { c.nativeId = id; c.storedId = PB_AllocConfigId(&g_profile); g_profile.cfg[g_profile.cfgCount++] = c; SaveActive(); RefreshServerList(lv); }
+                if (id > 0) { c.nativeId = id; c.storedId = PB_AllocConfigId(&g_profile); g_profile.cfg[g_profile.cfgCount++] = c; ResyncDefaultRules(); SaveActive(); RefreshServerList(lv); }
                 else MessageBoxW(dlg, T(S_ERR_ADDCFG), APP_TITLE, MB_OK | MB_ICONERROR);
             }
             return TRUE;
@@ -359,13 +362,24 @@ INT_PTR CALLBACK ServersDlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
                             (LPARAM)(UINT_PTR)g_profile.cfg[sel].nativeId);
             return TRUE;
         }
+        case IDC_SV_DEFAULT:
+        {
+            int sel = ListView_GetNextItem(lv, -1, LVNI_SELECTED);
+            if (sel < 0 || sel >= g_profile.cfgCount) return TRUE;
+            if (g_profile.cfg[sel].storedId != EffectiveDefaultCfg()) { g_profile.defaultCfgId = g_profile.cfg[sel].storedId; ResyncDefaultRules(); }
+            else g_profile.defaultCfgId = g_profile.cfg[sel].storedId;   // pins the first server, so a later reorder does not move it
+            SaveActive(); RefreshServerList(lv); ListView_SetItemState(lv, sel, LVIS_SELECTED, LVIS_SELECTED);
+            return TRUE;
+        }
         case IDC_SV_REMOVE:
         {
             int sel = ListView_GetNextItem(lv, -1, LVNI_SELECTED);
             if (sel < 0 || sel >= g_profile.cfgCount) return TRUE;
             g_api.DeleteProxyConfig(g_profile.cfg[sel].nativeId);
+            if (g_profile.cfg[sel].storedId == g_profile.defaultCfgId) g_profile.defaultCfgId = 0;   // the first server takes over
             for (int i = sel; i < g_profile.cfgCount - 1; i++) g_profile.cfg[i] = g_profile.cfg[i + 1];
             g_profile.cfgCount--;
+            ResyncDefaultRules();
             SaveActive(); RefreshServerList(lv);
             return TRUE;
         }
@@ -400,9 +414,12 @@ static void RuleProxyLabel(const PBRule* r, wchar_t* cfg, int cch)
     if (_wcsicmp(r->action, L"PROXY") == 0)
     {
         const PBConfig* c = NULL;
+        UINT32 want = r->cfgStoredId ? r->cfgStoredId : EffectiveDefaultCfg();   // 0 = follows the default
         for (int k = 0; k < g_profile.cfgCount; k++)
-            if (g_profile.cfg[k].storedId == r->cfgStoredId) { c = &g_profile.cfg[k]; break; }
-        if (c) _snwprintf_s(cfg, cch, _TRUNCATE, L"%s  %s  %s:%s", c->name[0] ? c->name : c->type, c->type, c->host, c->port);
+            if (g_profile.cfg[k].storedId == want) { c = &g_profile.cfg[k]; break; }
+        wchar_t pre[32] = L"";
+        if (!r->cfgStoredId) _snwprintf_s(pre, 32, _TRUNCATE, L"%s: ", T(S_DEFAULT));
+        if (c) _snwprintf_s(cfg, cch, _TRUNCATE, L"%s%s  %s  %s:%s", pre, c->name[0] ? c->name : c->type, c->type, c->host, c->port);
         else   _snwprintf_s(cfg, cch, _TRUNCATE, L"#%u (missing)", r->cfgStoredId);
         cfg[cch - 1] = 0;
     }
@@ -933,6 +950,15 @@ INT_PTR CALLBACK RuleEditDlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         HWND ac = GetDlgItem(dlg, IDC_RE_ACTION);
         SendMessageW(ac, CB_SETITEMDATA, SendMessageW(ac, CB_ADDSTRING, 0, (LPARAM)L"Direct"), 0);
         SendMessageW(ac, CB_SETITEMDATA, SendMessageW(ac, CB_ADDSTRING, 0, (LPARAM)L"Block"),  0);
+        if (g_profile.cfgCount > 0)   // follows the default server, stored as ProxyConfigId 0
+        {
+            wchar_t dl[320], nm[160] = L"";
+            UINT32 def = EffectiveDefaultCfg();
+            for (int i = 0; i < g_profile.cfgCount; i++)
+                if (g_profile.cfg[i].storedId == def) { lstrcpynW(nm, g_profile.cfg[i].name[0] ? g_profile.cfg[i].name : g_profile.cfg[i].host, 160); break; }
+            _snwprintf_s(dl, 320, _TRUNCATE, L"%s (%s)", T(S_DEFAULT), nm);
+            SendMessageW(ac, CB_SETITEMDATA, SendMessageW(ac, CB_ADDSTRING, 0, (LPARAM)dl), 0);
+        }
         for (int i = 0; i < g_profile.cfgCount; i++)
         {
             PBConfig* c = &g_profile.cfg[i];

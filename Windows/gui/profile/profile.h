@@ -52,6 +52,8 @@ typedef struct {
 // Never reused, so a rule can never silently start pointing at a proxy added after its own was deleted.
 typedef struct PBProfile PBProfile;
 UINT32 PB_AllocConfigId(PBProfile* p);
+// The server rules set to "Default" use: the chosen one while it exists, else the first, else 0 (no server).
+UINT32 PB_EffectiveDefaultCfg(const PBProfile* p);
 
 typedef struct PBProfile {
     int      trafficLogging;
@@ -59,6 +61,7 @@ typedef struct PBProfile {
     int      logEveryConnection;   // 1 = the Connections log shows every new connection, not just the first of identical ones
     int      closeToTray;
     int      fontZoom;            // UI/log text zoom in percent (60-300), 100 = DPI default
+    UINT32   defaultCfgId;        // server that rules set to "Default" (rule ProxyConfigId 0) use; 0 or a missing id = the first server
     UINT32   nextCfgId;           // next stable proxy-config id to hand out (persisted; ids are never reused)
     wchar_t  language[8];         // "en" | "zh"
     PBConfig cfg[PB_MAX_CFG];   int cfgCount;
