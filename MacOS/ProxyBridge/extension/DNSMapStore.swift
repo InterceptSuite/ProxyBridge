@@ -84,7 +84,8 @@ final class DNSMapStore {
         return newest.name
     }
 
-    // an ipv6 address has many spellings (2001:db8:0:0:0:0:0:1, 2001:db8::1, upper case, a zone suffix), and
+    // an ipv6 address has many spellings (2001:db8:0:0:0:0:0:1, 2001:db8::1, upper case, a zone suffix, ::ffff:1.2.3.4 for
+    // an ipv4 address), and
     // the DNS parser and the flow's destination do not spell it the same way. every key goes through the
     // same canonical text, so both sides find the same entry
     static func key(for ip: String) -> String {
@@ -92,6 +93,7 @@ final class DNSMapStore {
         if text.hasPrefix("["), text.hasSuffix("]") { text = String(text.dropFirst().dropLast()) }
         if let zone = text.firstIndex(of: "%") { text = String(text[..<zone]) }
         guard text.contains(":"), let address = IPv6Address(text) else { return ip }
+        if let mapped = address.asIPv4 { return "\(mapped)" }
         var buffer = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
         guard inet_ntop(AF_INET6, [UInt8](address.rawValue), &buffer, socklen_t(INET6_ADDRSTRLEN)) != nil else { return ip }
         return String(cString: buffer)

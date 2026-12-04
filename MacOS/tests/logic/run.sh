@@ -18,6 +18,7 @@ run_test() {   # <test file> <extension sources...>
 
 run_test matcher_tests.swift "$EXT/AppProxyProvider.swift" "$EXT/DNSMapStore.swift" "$EXT/FlowFailure.swift" "$EXT/ProviderDiagnostics.swift"
 run_test dnsmap_tests.swift "$EXT/DNSMapStore.swift"
+run_test appinput_tests.swift "$APP/ProxyURL.swift" "$APP/AppRulePattern.swift"
 run_test flowfailure_tests.swift "$EXT/FlowFailure.swift"
 run_test diagnostics_tests.swift "$EXT/ProviderDiagnostics.swift"
 run_test cli_tests.swift "$APP/CLIArguments.swift" "$APP/CLIProfile.swift" "$APP/CLIText.swift" "$APP/DefaultProxy.swift"

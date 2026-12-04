@@ -196,6 +196,7 @@ struct ProxyConfigEditorView: View {
     @State private var password = ""
     @State private var sendDomain = true
     @State private var validationError = ""
+    @State private var pasteError = ""
 
     private let proxyTypes = ["http", "socks5"]
     private var isSaveDisabled: Bool {
@@ -220,6 +221,20 @@ struct ProxyConfigEditorView: View {
 
             Form {
                 Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("Paste a proxy URL").fontWeight(.medium)
+                            Spacer()
+                            PasteButton(payloadType: String.self) { texts in
+                                if let text = texts.first { applyPasted(text) }
+                            }
+                        }
+                        Text(pasteError.isEmpty ? "socks5://user:pass@host:1080, http://host:8080 or host:port" : pasteError)
+                            .font(.caption)
+                            .foregroundColor(pasteError.isEmpty ? .secondary : .red)
+                    }
+                    .padding(.vertical, 8)
+
                     formTextField(label: "Name", placeholder: "Optional, e.g. Home SOCKS", text: $configName)
 
                     VStack(alignment: .leading, spacing: 8) {
@@ -280,7 +295,7 @@ struct ProxyConfigEditorView: View {
             .padding()
             .background(Color(NSColor.controlBackgroundColor))
         }
-        .frame(width: 500, height: 610)
+        .frame(width: 500, height: 680)
         .onAppear {
             if let e = existing {
                 configName = e.name
@@ -305,6 +320,26 @@ struct ProxyConfigEditorView: View {
             TextField(placeholder, text: text).textFieldStyle(.roundedBorder)
         }
         .padding(.vertical, 8)
+    }
+
+    // fills the fields from a pasted address. the host and port still go through validateInputs, and the
+    // clipboard text is never shown or kept, it may hold a password
+    private func applyPasted(_ text: String) {
+        guard let proxy = ProxyURL.parse(text, defaultType: proxyType) else {
+            pasteError = "That is not a proxy address. Use socks5://host:1080, http://host:8080 or host:port, and write special characters of a login as %40 for @ and %23 for #."
+            return
+        }
+        pasteError = ""
+        // a login typed for another proxy is never sent on to a new host. it is kept only when the pasted
+        // address is the same host without a login, for example to change just the port
+        if !proxy.username.isEmpty || proxy.host != proxyHost {
+            username = proxy.username
+            password = proxy.password
+        }
+        proxyType = proxy.type
+        proxyHost = proxy.host
+        proxyPort = String(proxy.port)
+        validateInputs()
     }
 
     private func validateInputs() {

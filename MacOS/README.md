@@ -254,6 +254,8 @@ Rules determine how network traffic is handled. Multiple rules can be created, a
 #### Rule Management
 
 - **Add Rule** - Create a new rule with specified criteria
+- **Choose App...** - In the rule editor, pick one or more `.app` bundles. The rule gets each app's bundle identifier and the path of the bundle (`/Applications/Example.app/*`), so the helper programs inside it, such as Electron helpers, are covered too. The picker only sees the apps you choose, because the app is sandboxed
+- **Paste a proxy URL** - In the proxy editor, paste `socks5://user:pass@host:1080`, `http://host:8080` or `host:port` to fill in the type, host, port and login. `https` and `socks4` addresses are refused, because the app speaks plain HTTP CONNECT and SOCKS5 only
 - **Enable/Disable** - Toggle rules on/off without deleting them
 - **Delete** - Remove rules permanently
 - **List All** - View all configured rules and their status
