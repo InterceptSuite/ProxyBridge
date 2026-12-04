@@ -41,7 +41,7 @@ enum {
     S_UPD_DONTASK, S_UPD_LATEST, S_UPD_ERR, S_UPD_DLING, S_UPD_DLFAIL,
     S_L_NAME, S_COL_NAME, S_CHK_SENDDOMAIN,
     S_M_ZOOM_IN, S_M_ZOOM_OUT, S_M_ZOOM_RESET, S_DEFAULT, S_BTN_SETDEFAULT,
-    S_DLG_CHAIN, S_BTN_ADDCHAIN, S_G_CHAIN, S_BTN_ADD, S_CHAIN_COUNT, S_ERR_CHAIN, S_CHAIN_NOTEST, S_CHAIN_REMOVE_Q, S_CHAIN_NEEDPROXY,
+    S_DLG_CHAIN, S_BTN_ADDCHAIN, S_G_CHAIN, S_CHAIN_COUNT, S_ERR_CHAIN, S_CHAIN_NOTEST, S_CHAIN_REMOVE_Q, S_CHAIN_NEEDPROXY,
     S_M_EXIT,
     S_COUNT
 };
@@ -233,7 +233,6 @@ static const wchar_t* const g_strings[S_COUNT][2] = {
     /* S_DLG_CHAIN        */ { L"Proxy Chain", L"代理链" },
     /* S_BTN_ADDCHAIN     */ { L"Add Chain...", L"添加代理链..." },
     /* S_G_CHAIN          */ { L"Proxies, in the order the traffic goes", L"代理，按流量经过的顺序" },
-    /* S_BTN_ADD          */ { L"Add", L"添加" },
     /* S_CHAIN_COUNT      */ { L"%d of %d", L"%d / %d" },
     /* S_ERR_CHAIN        */ { L"A chain needs 2 to 6 proxies.", L"代理链需要 2 到 6 个代理。" },
     /* S_CHAIN_NOTEST     */ { L"A chain cannot be tested. Test its proxies one by one.", L"无法测试代理链，请逐个测试其中的代理。" },
