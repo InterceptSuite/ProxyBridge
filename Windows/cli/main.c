@@ -50,7 +50,9 @@ static HMODULE                  g_hDll           = NULL;
 // Profile structures
 typedef struct {
     uint32_t profile_id;     // "Id" from JSON
-    int      type;           // 0=HTTP, 1=SOCKS5
+    int      type;           // 0=HTTP, 1=SOCKS5, 2=CHAIN (host/port unused, the hops are in chain[])
+    uint32_t chain[6];       // CHAIN only: "Id" of each hop, first hop first (the engine takes 2 to 6)
+    int      chain_n;
     char     host[256];
     int      port;
     char     username[256];
@@ -509,7 +511,20 @@ static bool load_profile(const char* path, PBProfile* prof)
 
             char type_s[32] = {0};
             jstr(buf, "Type", type_s, sizeof(type_s));
-            c->type = (_stricmp(type_s, "socks5") == 0) ? 1 : 0;
+            c->type = (_stricmp(type_s, "socks5") == 0) ? 1 : (_stricmp(type_s, "chain") == 0) ? 2 : 0;
+            if (c->type == 2)
+            {
+                const char* a = jarray(buf, "Chain");
+                while (a && c->chain_n < 6)
+                {
+                    while (*a == ' ' || *a == ',' || *a == '\t' || *a == '\r' || *a == '\n') a++;
+                    char* end = NULL;
+                    unsigned long v = strtoul(a, &end, 10);
+                    if (end == a || v == 0 || v > 0xFFFFFFFEul) break;
+                    c->chain[c->chain_n++] = (uint32_t)v;
+                    a = end;
+                }
+            }
 
             jstr(buf, "Host", c->host, sizeof(c->host));
 
@@ -529,7 +544,8 @@ static bool load_profile(const char* path, PBProfile* prof)
 
             free(buf);
 
-            if (c->host[0] != '\0' && c->port > 0 && c->port <= 65535)
+            // a chain is always kept: one with fewer than 2 proxies is reported when it is added, not dropped
+            if (c->type == 2 || (c->host[0] != '\0' && c->port > 0 && c->port <= 65535))
                 prof->num_configs++;
         }
     }
@@ -581,6 +597,38 @@ static bool load_profile(const char* path, PBProfile* prof)
 
     free(json);
     return true;
+}
+
+// ── Profile id -> engine id ───────────────────────────────────────────────────
+typedef struct { uint32_t profile_id; uint32_t dll_id; } IdMap;
+
+// "3,1,2": the engine ids of a chain's proxies, in order. FALSE when the chain has fewer than 2 proxies or a proxy
+// is not (yet) in the engine. The engine takes at most 6 and refuses the rest.
+static bool chain_id_list(const PBProxyConfig* c, const IdMap* map, int n, char* out, size_t cch)
+{
+    out[0] = '\0';
+    if (c->chain_n < 2) return false;
+    for (int k = 0; k < c->chain_n; k++)
+    {
+        uint32_t hop = 0;
+        for (int j = 0; j < n; j++) if (map[j].profile_id == c->chain[k]) hop = map[j].dll_id;
+        if (!hop) return false;
+        size_t used = strlen(out);
+        snprintf(out + used, cch - used, "%s%u", k ? "," : "", (unsigned)hop);
+    }
+    return true;
+}
+
+// The engine proxy id for a PROXY rule. A rule that names a proxy or chain that is not in the profile sets *direct:
+// it must go direct, never through another proxy. A rule that names none uses the profile's default, else the first.
+static uint32_t rule_proxy_id(const PBProfile* prof, const IdMap* map, int n, const PBRule* r, bool* direct)
+{
+    *direct = false;
+    if (n == 0) return 0;
+    uint32_t want = r->proxy_config_id ? r->proxy_config_id : prof->default_config_id;
+    for (int j = 0; j < n; j++) if (map[j].profile_id == want) return map[j].dll_id;
+    if (r->proxy_config_id) { *direct = true; return 0; }
+    return map[0].dll_id;
 }
 
 // ── DLL loader ────────────────────────────────────────────────────────────────
@@ -1059,27 +1107,34 @@ int main(int argc, char* argv[])
     g_SetTraffic(prof.traffic_logging);
 
     // ── Add proxy configs, map profile IDs to DLL-assigned IDs ───────────────
-    typedef struct { uint32_t profile_id; uint32_t dll_id; } IdMap;
     IdMap id_map[MAX_PROXY_CONFIGS];
     int   id_map_n = 0;
 
     if (prof.num_configs > 0)
         printf("\nProxy configurations:\n");
 
+    // proxies first, then chains: the engine takes a chain as the engine ids of its proxies ("3,1,2")
+    for (int pass = 0; pass < 2; pass++)
     for (int i = 0; i < prof.num_configs; i++)
     {
         PBProxyConfig* c   = &prof.configs[i];
-        uint32_t       did = g_AddProxyConfig(c->type, c->host, (uint16_t)c->port,
-                                               c->username, c->password, c->send_domain_to_proxy);
+        if ((c->type == 2) != (pass == 1)) continue;
+        char chain_ids[128];
+        bool hops_ok = (c->type != 2) || chain_id_list(c, id_map, id_map_n, chain_ids, sizeof(chain_ids));
+        uint32_t did = !hops_ok ? 0
+                     : c->type == 2 ? g_AddProxyConfig(2, chain_ids, 1, "", "", 0)
+                     : g_AddProxyConfig(c->type, c->host, (uint16_t)c->port, c->username, c->password, c->send_domain_to_proxy);
         if (did == 0)
         {
-            fprintf(stderr, "  [%d] ERROR: Failed to add %s %s:%d\n",
+            if (c->type == 2) fprintf(stderr, "  [%d] ERROR: Failed to add a proxy chain (it needs 2 to 6 proxies of this profile)\n", i + 1);
+            else fprintf(stderr, "  [%d] ERROR: Failed to add %s %s:%d\n",
                     i + 1, c->type ? "SOCKS5" : "HTTP", c->host, c->port);
             if (g_Stop) g_Stop();
             FreeLibrary(g_hDll);
             return 1;
         }
-        printf("  [%d] %s  %s:%d  (id=%u)\n",
+        if (c->type == 2) printf("  [%d] CHAIN  %d proxies  (id=%u)\n", i + 1, c->chain_n, did);
+        else printf("  [%d] %s  %s:%d  (id=%u)\n",
                i + 1, c->type ? "SOCKS5" : "HTTP ", c->host, c->port, did);
         id_map[id_map_n].profile_id = c->profile_id;
         id_map[id_map_n].dll_id     = did;
@@ -1100,12 +1155,13 @@ int main(int argc, char* argv[])
         // Resolve which DLL proxy config id to use for PROXY action rules
         if (r->action == 0 && id_map_n > 0)
         {
-            uint32_t want = r->proxy_config_id ? r->proxy_config_id : prof.default_config_id;
-            for (int j = 0; j < id_map_n; j++)
-                if (id_map[j].profile_id == want)
-                    { dll_cfg_id = id_map[j].dll_id; break; }
-            if (dll_cfg_id == 0)
-                dll_cfg_id = id_map[0].dll_id; // fallback: first config
+            bool direct;
+            dll_cfg_id = rule_proxy_id(&prof, id_map, id_map_n, r, &direct);
+            if (direct)
+            {
+                fprintf(stderr, "  [%d] WARNING: the proxy of this rule is not in the profile, it goes direct\n", i + 1);
+                r->action = 1;
+            }
         }
 
         const char* proc    = r->process_name[0]   ? r->process_name   : "*";

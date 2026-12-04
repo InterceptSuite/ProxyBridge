@@ -89,6 +89,14 @@ int main(void)
     PB_ProfileLoad(L"flags", &h);
     CHECK(h.ruleCount == 2 && h.rule[0].localhost == 0 && h.rule[1].localhost == 1 && h.logEveryConnection == 1);
     CHECK(h.defaultCfgId == 7);   /* the default proxy server survives save + load */
+    {   /* a proxy chain: its type and the order of its proxies survive save + load */
+        memset(&g, 0, sizeof g);
+        wcscpy_s(g.cfg[0].name, 128, L"Chain"); wcscpy_s(g.cfg[0].type, 16, L"CHAIN");
+        g.cfg[0].storedId = 9; g.cfg[0].chainN = 3; g.cfg[0].chain[0] = 4; g.cfg[0].chain[1] = 2; g.cfg[0].chain[2] = 7; g.cfgCount = 1;
+        CHECK(PB_ProfileSave(L"chain", &g));
+        PB_ProfileLoad(L"chain", &h);
+        CHECK(h.cfgCount == 1 && PB_IS_CHAIN(&h.cfg[0]) && h.cfg[0].chainN == 3 && h.cfg[0].chain[0] == 4 && h.cfg[0].chain[1] == 2 && h.cfg[0].chain[2] == 7);
+    }
     {   /* which server "Default" means: the chosen one, else the first, else none */
         PBProfile* d = &h; memset(d, 0, sizeof *d);
         CHECK(PB_EffectiveDefaultCfg(d) == 0);

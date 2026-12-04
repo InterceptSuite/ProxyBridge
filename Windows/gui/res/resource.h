@@ -73,6 +73,20 @@
 #define IDC_SV_REMOVE              304
 #define IDC_SV_CHECK               305
 #define IDC_SV_DEFAULT             306
+#define IDC_SV_ADDCHAIN            307
+
+// Proxy Chain (edit) sub-dialog
+#define IDD_CHAIN                  360
+#define IDC_CH_NAME                361
+#define IDC_CH_LIST                362
+#define IDC_CH_PICK                363   // combo: the proxies that can be added
+#define IDC_CH_ADD                 364
+#define IDC_CH_UP                  365
+#define IDC_CH_DOWN                366
+#define IDC_CH_REMOVE              367
+#define IDC_CH_COUNT               368
+#define IDC_CH_L_NAME              369
+#define IDC_CH_G_LIST              370
 
 // Proxy Server (edit) sub-dialog
 #define IDD_SERVER                 320

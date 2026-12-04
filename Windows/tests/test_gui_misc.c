@@ -69,6 +69,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmd, int show)
     CHECK(wcsstr(g_strings[S_BTN_OK][0], L"OK") && wcsstr(g_strings[S_BTN_CANCEL][0], L"Cancel") && wcsstr(g_strings[S_DLG_RULES][0], L"Rules"));
     CHECK(wcsstr(g_strings[S_M_ENABLE][0], L"Enable") && wcsstr(g_strings[S_M_LOGALL][0], L"Every") && wcsstr(g_strings[S_CHK_LOCALHOST][0], L"ocalhost"));
     CHECK(wcsstr(g_strings[S_RULES_COUNT][0], L"%d") && wcsstr(g_strings[S_RULES_SEARCH][0], L"earch") && wcsstr(g_strings[S_TITLE_PAUSED][0], L"PAUSED"));
+    CHECK(wcsstr(g_strings[S_M_EXIT][0], L"Exit") && wcsstr(g_strings[S_DEFAULT][0], L"Default") && wcsstr(g_strings[S_BTN_SETDEFAULT][0], L"Set") && wcsstr(g_strings[S_DLG_CHAIN][0], L"Chain"));
     g_lang = 0; CHECK(T(S_BTN_OK) == g_strings[S_BTN_OK][0]);
     g_lang = 1; CHECK(T(S_BTN_OK) == g_strings[S_BTN_OK][1]);
     g_lang = 7; CHECK(T(S_BTN_OK) == g_strings[S_BTN_OK][1]);                                    /* any non-zero language = Chinese, never out of range */

@@ -614,12 +614,15 @@ static DWORD WINAPI connection_handler_impl(LPVOID arg)
 
     // Look up the proxy config for this connection
     PROXY_CONFIG *proxy = find_proxy_config(proxy_config_id);
-    if (proxy == NULL || proxy->host[0] == '\0' || proxy->port == 0)
+    PROXY_CONFIG *hops[MAX_CHAIN_HOPS];     // a plain proxy is one hop, a chain (issue #202) is 2 to 6
+    int nhops = proxy ? proxy_route(proxy, hops) : 0;
+    if (nhops == 0)
     {
-        log_message("[RELAY] No proxy config (id=%u) - dropping connection", proxy_config_id);
+        log_message("[RELAY] No usable proxy (id=%u) - dropping connection", proxy_config_id);
         closesocket(client_sock);
         return 1;
     }
+    proxy = hops[0];                        // the socket connects to the first hop
 
     // Connect to proxy, use cached resolved IP to avoid DNS per connection
     UINT32 proxy_ip = proxy->resolved_ip ? proxy->resolved_ip : resolve_hostname(proxy->host);
@@ -660,6 +663,20 @@ static DWORD WINAPI connection_handler_impl(LPVOID arg)
         closesocket(socks_sock);
         return 0;
     }
+
+    // Chain: tunnel hop after hop over the same socket. Hop i is asked to connect to hop i+1, and only the
+    // last hop is told the real destination below. Any failure drops the connection, nothing goes around a hop.
+    int failed_hop = 0;
+    if (chain_tunnel(socks_sock, hops, nhops, &failed_hop) != 0)
+    {
+        log_message("[RELAY] Chain: proxy %d (%s:%u) could not reach proxy %d (%s:%u) - dropping connection",
+                    failed_hop, hops[failed_hop - 1]->host, (unsigned)hops[failed_hop - 1]->port,
+                    failed_hop + 1, hops[failed_hop]->host, (unsigned)hops[failed_hop]->port);
+        reset_close(client_sock);
+        closesocket(socks_sock);
+        return 0;
+    }
+    proxy = hops[nhops - 1];                // the last hop connects to the real destination
 
     if (proxy->type == PROXY_TYPE_SOCKS5)
     {

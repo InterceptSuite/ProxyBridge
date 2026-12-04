@@ -187,6 +187,8 @@ typedef struct {
     SOCKET udp_send_sock;
     struct sockaddr_in udp_relay_addr;
     BOOL udp_connected;
+    UINT32 chain[MAX_CHAIN_HOPS];   // PROXY_TYPE_CHAIN only: the hop config ids, in order
+    int chain_n;
 } PROXY_CONFIG;
 
 typedef BOOL (*token_match_func)(const char *token, const void *data);
@@ -322,6 +324,10 @@ void update_has_active_rules(void);
 
 // ---- pb_proxy.c ----
 PROXY_CONFIG* find_proxy_config(UINT32 config_id);
+RuleAction usable_action(RuleAction action, UINT32 proxy_config_id, BOOL is_udp);
+int  proxy_route(const PROXY_CONFIG *cfg, PROXY_CONFIG *hops[MAX_CHAIN_HOPS]);
+int  chain_tunnel(SOCKET s, PROXY_CONFIG *const hops[MAX_CHAIN_HOPS], int n, int *failed);
+void proxy_describe(const PROXY_CONFIG *cfg, char *out, size_t cch);
 BOOL any_socks5_config(void);
 BOOL is_proxy_config_referenced(UINT32 config_id);
 

@@ -60,14 +60,8 @@ RuleAction check_process_rule_v6(const UINT8 src_ip6[16], UINT16 src_port, const
     UINT32 proxy_config_id = 0;
     RuleAction action = match_rule_v6(process_name, dest_ip6, dest_port, is_udp, &proxy_config_id);
 
-    if (action == RULE_ACTION_PROXY)
-    {
-        PROXY_CONFIG *cfg = find_proxy_config(proxy_config_id);
-        if (cfg == NULL || cfg->host[0] == '\0' || cfg->port == 0)
-            return RULE_ACTION_DIRECT;
-        if (is_udp && cfg->type == PROXY_TYPE_HTTP)
-            return RULE_ACTION_DIRECT;
-    }
+    RuleAction usable = usable_action(action, proxy_config_id, is_udp);
+    if (usable != action) return usable;
     if (out_proxy_config_id) *out_proxy_config_id = proxy_config_id;
     return action;
 }
@@ -826,17 +820,8 @@ RuleAction check_process_rule(UINT32 src_ip, UINT16 src_port, UINT32 dest_ip, UI
     UINT32 proxy_config_id = 0;
     RuleAction action = match_rule(process_name, dest_ip, dest_port, is_udp, &proxy_config_id);
 
-    // Additional checks for proxy configuration
-    if (action == RULE_ACTION_PROXY)
-    {
-        PROXY_CONFIG *cfg = find_proxy_config(proxy_config_id);
-        if (cfg == NULL || cfg->host[0] == '\0' || cfg->port == 0)
-            return RULE_ACTION_DIRECT;  // No proxy configured
-
-        // UDP: HTTP proxy doesn't support UDP - use per-rule proxy config type
-        if (is_udp && cfg->type == PROXY_TYPE_HTTP)
-            return RULE_ACTION_DIRECT;
-    }
+    RuleAction usable = usable_action(action, proxy_config_id, is_udp);
+    if (usable != action) return usable;
 
     if (out_proxy_config_id != NULL)
         *out_proxy_config_id = proxy_config_id;

@@ -509,9 +509,7 @@ DWORD WINAPI packet_processor(LPVOID arg)
                             {
                                 PROXY_CONFIG *pcfg = find_proxy_config(proxy_config_id6);
                                 if (pcfg != NULL)
-                                    snprintf(proxy_info, sizeof(proxy_info), "Proxy %s://%s:%d",
-                                        pcfg->type == PROXY_TYPE_HTTP ? "HTTP" : "SOCKS5",
-                                        pcfg->host, pcfg->port);
+                                    { char d[112]; proxy_describe(pcfg, d, sizeof(d)); snprintf(proxy_info, sizeof(proxy_info), "Proxy %s", d); }
                                 else
                                     snprintf(proxy_info, sizeof(proxy_info), "Proxy");
                             }
@@ -953,9 +951,7 @@ DWORD WINAPI packet_processor(LPVOID arg)
                             {
                                 PROXY_CONFIG *pcfg = find_proxy_config(proxy_config_id);
                                 if (pcfg != NULL)
-                                    snprintf(proxy_info, sizeof(proxy_info), "Proxy %s://%s:%d",
-                                        pcfg->type == PROXY_TYPE_HTTP ? "HTTP" : "SOCKS5",
-                                        pcfg->host, pcfg->port);
+                                    { char d[112]; proxy_describe(pcfg, d, sizeof(d)); snprintf(proxy_info, sizeof(proxy_info), "Proxy %s", d); }
                                 else
                                     snprintf(proxy_info, sizeof(proxy_info), "Proxy");
                             }
@@ -1391,10 +1387,8 @@ PROXYBRIDGE_API BOOL ProxyBridge_Start(void)
     for (int i = 0; i < g_proxy_config_count; i++)
     {
         PROXY_CONFIG *cfg = &g_proxy_configs[i];
-        log_message("Proxy config ID %u: %s %s:%u",
-            cfg->config_id,
-            cfg->type == PROXY_TYPE_HTTP ? "HTTP" : "SOCKS5",
-            cfg->host, cfg->port);
+        char d[300]; proxy_describe(cfg, d, sizeof(d));
+        log_message("Proxy config ID %u: %s", cfg->config_id, d);
     }
     if (g_proxy_config_count == 0)
         log_message("Warning: No proxy configs configured");

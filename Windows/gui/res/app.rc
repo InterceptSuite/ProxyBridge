@@ -51,10 +51,11 @@ BEGIN
                     LVS_REPORT | LVS_SHOWSELALWAYS | LVS_SINGLESEL | WS_BORDER | WS_TABSTOP,
                     8, 8, 378, 162
     PUSHBUTTON      "Add...",     IDC_SV_ADD,    394,   8, 58, 15
-    PUSHBUTTON      "Edit...",    IDC_SV_EDIT,   394,  28, 58, 15
-    PUSHBUTTON      "Remove",     IDC_SV_REMOVE, 394,  48, 58, 15
-    PUSHBUTTON      "Proxy Test", IDC_SV_CHECK,  394,  72, 58, 15
-    PUSHBUTTON      "Set Default", IDC_SV_DEFAULT, 394,  92, 58, 15
+    PUSHBUTTON      "Add Chain...", IDC_SV_ADDCHAIN, 394, 28, 58, 15
+    PUSHBUTTON      "Edit...",    IDC_SV_EDIT,   394,  48, 58, 15
+    PUSHBUTTON      "Remove",     IDC_SV_REMOVE, 394,  68, 58, 15
+    PUSHBUTTON      "Proxy Test", IDC_SV_CHECK,  394,  92, 58, 15
+    PUSHBUTTON      "Set Default", IDC_SV_DEFAULT, 394, 112, 58, 15
     DEFPUSHBUTTON   "Close",      IDCANCEL,      394, 179, 58, 15
 END
 
@@ -80,6 +81,28 @@ BEGIN
     EDITTEXT        IDC_SE_USER,     66, 134, 238, 12, ES_AUTOHSCROLL | WS_TABSTOP
     LTEXT           "Password:",     IDC_SE_L_PASS,   18, 152, 44, 10
     EDITTEXT        IDC_SE_PASS,     66, 150, 238, 12, ES_AUTOHSCROLL | ES_PASSWORD | WS_TABSTOP
+    DEFPUSHBUTTON   "OK",            IDOK,           204, 180, 50, 14
+    PUSHBUTTON      "Cancel",        IDCANCEL,       262, 180, 50, 14
+END
+
+// Proxy Chain (edit) sub-dialog
+IDD_CHAIN DIALOGEX 0, 0, 320, 200
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Proxy Chain"
+FONT 11, "Segoe UI", 400, 0, 0x0
+BEGIN
+    LTEXT           "Name:",         IDC_CH_L_NAME,    8,  10, 44, 10
+    EDITTEXT        IDC_CH_NAME,     56,   8, 256, 12, ES_AUTOHSCROLL | WS_TABSTOP
+    GROUPBOX        "Proxies",       IDC_CH_G_LIST,    8,  28, 304, 126
+    CONTROL         "", IDC_CH_LIST, "SysListView32",
+                    LVS_REPORT | LVS_NOCOLUMNHEADER | LVS_SHOWSELALWAYS | LVS_SINGLESEL | WS_BORDER | WS_TABSTOP,
+                    16,  42, 226, 86
+    PUSHBUTTON      "Up",            IDC_CH_UP,       250,  42, 54, 14
+    PUSHBUTTON      "Down",          IDC_CH_DOWN,     250,  60, 54, 14
+    PUSHBUTTON      "Remove",        IDC_CH_REMOVE,   250,  78, 54, 14
+    COMBOBOX        IDC_CH_PICK,     16, 134, 170, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON      "Add",           IDC_CH_ADD,      192, 133, 50, 14
+    LTEXT           "",              IDC_CH_COUNT,    250, 136, 54, 10
     DEFPUSHBUTTON   "OK",            IDOK,           204, 180, 50, 14
     PUSHBUTTON      "Cancel",        IDCANCEL,       262, 180, 50, 14
 END
