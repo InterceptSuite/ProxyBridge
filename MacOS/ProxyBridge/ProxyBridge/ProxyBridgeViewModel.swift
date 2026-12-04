@@ -53,14 +53,19 @@ class ProxyBridgeViewModel: NSObject, ObservableObject {
         // same as the windows app: true = the proxy gets the host name the app resolved
         // (socks5h / CONNECT host:port), false = it gets the ip. per proxy, on by default
         var sendDomain: Bool
+        // ids of the proxies a chain goes through, in order. nil for an ordinary proxy (see ProxyChain)
+        var chain: [String]?
+
+        var isChain: Bool { type.lowercased() == ProxyChain.type }
 
         // name is optional, show type and host:port either way
         var displayName: String {
-            let server = "\(type.uppercased()) \(host):\(port)"
+            let server = isChain ? "CHAIN of \(chain?.count ?? 0)" : "\(type.uppercased()) \(host):\(port)"
             return name.isEmpty ? server : "\(name) = \(server)"
         }
 
-        init(id: String = UUID().uuidString, name: String = "", type: String, host: String, port: Int, username: String?, password: String?, sendDomain: Bool = true) {
+        init(id: String = UUID().uuidString, name: String = "", type: String, host: String, port: Int, username: String?, password: String?, sendDomain: Bool = true, chain: [String]? = nil) {
+            self.chain = chain
             self.sendDomain = sendDomain
             self.id = id
             self.name = name
@@ -82,6 +87,7 @@ class ProxyBridgeViewModel: NSObject, ObservableObject {
             self.password = try c.decodeIfPresent(String.self, forKey: .password)
             // proxies saved before this option existed behave like the windows default
             self.sendDomain = try c.decodeIfPresent(Bool.self, forKey: .sendDomain) ?? true
+            self.chain = try c.decodeIfPresent([String].self, forKey: .chain)
         }
     }
     
@@ -461,6 +467,7 @@ class ProxyBridgeViewModel: NSObject, ObservableObject {
             }
         }
         proxyConfigs.removeAll { $0.id == config.id }
+        removeFromChains(config.id)
         saveProxyConfigs()
         if defaultProxyId == config.id {
             // the next proxy takes over as the default
@@ -473,6 +480,36 @@ class ProxyBridgeViewModel: NSObject, ObservableObject {
         }
     }
     
+    // the proxies that are not chains, the ones a chain is made of
+    var ordinaryProxies: [ProxyConfig] { proxyConfigs.filter { !$0.isChain } }
+
+    // rules that go Direct and chains that are deleted or shortened when this proxy is deleted. the delete
+    // dialog and the deletion both use ProxyChain.chainsLosing, so the dialog says what will happen
+    func removalImpact(of config: ProxyConfig) -> (rules: Int, deletedChains: Int, shortenedChains: Int) {
+        let losing = ProxyChain.chainsLosing(config.id, in: proxyConfigs)
+        let deleted = losing.filter { $0.remaining.count < ProxyChain.minHops }
+        let rules = rulesUsingProxy(id: config.id) + deleted.reduce(0) { $0 + rulesUsingProxy(id: $1.chain.id) }
+        return (rules, deleted.count, losing.count - deleted.count)
+    }
+
+    // a deleted proxy leaves every chain it was in. a chain that is then too short is deleted as well, with
+    // its rules set to Direct, like any other proxy
+    private func removeFromChains(_ id: String) {
+        for (chain, remaining) in ProxyChain.chainsLosing(id, in: proxyConfigs) {
+            if remaining.count >= ProxyChain.minHops {
+                var shorter = chain
+                shorter.chain = remaining
+                updateChain(shorter)
+            } else {
+                removeProxyConfig(chain)
+            }
+        }
+    }
+
+    private func updateChain(_ chain: ProxyConfig) {
+        if let index = proxyConfigs.firstIndex(where: { $0.id == chain.id }) { proxyConfigs[index] = chain }
+    }
+
     private func installAndStartProxy() {
         // Stop any existing tunnel first so macOS replaces the running extension
         // binary with the newly installed one instead of reusing the old cached process.
@@ -839,19 +876,11 @@ class ProxyBridgeViewModel: NSObject, ObservableObject {
     }
 
     func sendProxyConfigsToExtension(session: NETunnelProviderSession) {
-        let configsArray: [[String: Any]] = proxyConfigs.map { config in
-            var dict: [String: Any] = [
-                "id": config.id,
-                "proxyType": config.type,
-                "proxyHost": config.host,
-                "proxyPort": config.port,
-                "sendDomainToProxy": config.sendDomain
-            ]
-            if let u = config.username { dict["proxyUsername"] = u }
-            if let p = config.password { dict["proxyPassword"] = p }
-            return dict
+        // a broken chain is not sent, so a rule that uses it goes direct. say so where the user looks
+        for problem in ProxyChain.problems(in: proxyConfigs) {
+            addLog("ERROR", "\(problem). Rules that use it go direct.")
         }
-        let message: [String: Any] = ["action": "setProxyConfigs", "configs": configsArray]
+        let message: [String: Any] = ["action": "setProxyConfigs", "configs": ProxyChain.messages(proxyConfigs)]
         guard let data = try? JSONSerialization.data(withJSONObject: message) else {
             addLog("ERROR", "Failed to encode proxy configs")
             return
@@ -924,3 +953,5 @@ extension ProxyBridgeViewModel: OSSystemExtensionRequestDelegate {
         return .replace
     }
 }
+
+extension ProxyBridgeViewModel.ProxyConfig: ProxyEntry {}

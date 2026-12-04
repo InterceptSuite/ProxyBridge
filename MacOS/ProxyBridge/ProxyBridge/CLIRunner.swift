@@ -334,12 +334,7 @@ final class CLIRunner: NSObject, OSSystemExtensionRequestDelegate {
     }
 
     private func proxyMessages() -> [[String: Any]] {
-        profile.proxies.map { p in
-            var dict: [String: Any] = ["id": p.id, "proxyType": p.type, "proxyHost": p.host, "proxyPort": p.port, "sendDomainToProxy": p.sendDomain]
-            if let u = p.username { dict["proxyUsername"] = u }
-            if let pw = p.password { dict["proxyPassword"] = pw }
-            return dict
-        }
+        ProxyChain.messages(profile.proxies)
     }
 
     // the DNS provider is what makes domain rules and hostnames work, the GUI turns it on too, and

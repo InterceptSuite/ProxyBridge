@@ -106,7 +106,7 @@ t("port 0 is an error", CLIProfileLoader.errors(for: profile(proxies: [["id": "a
 t("port 65536 is an error", CLIProfileLoader.errors(for: profile(proxies: [["id": "a", "type": "socks5", "host": "h", "port": 65536]])).contains { $0.contains("65536") })
 t("port 65535 is fine", CLIProfileLoader.errors(for: profile(proxies: [["id": "a", "type": "http", "host": "h", "port": 65535]])).isEmpty)
 t("an empty host is an error", CLIProfileLoader.errors(for: profile(proxies: [["id": "a", "type": "http", "host": "  ", "port": 80]])).contains { $0.contains("no host") })
-t("an unsupported proxy type is an error", CLIProfileLoader.errors(for: profile(proxies: [["id": "z", "type": "ftp", "host": "h", "port": 1]])).contains { $0.contains("socks5 or http") })
+t("an unsupported proxy type is an error", CLIProfileLoader.errors(for: profile(proxies: [["id": "z", "type": "ftp", "host": "h", "port": 1]])).contains { $0.contains("socks5, http or chain") })
 t("proxy types are case-insensitive", CLIProfileLoader.errors(for: profile(proxies: [["id": "a", "type": "SOCKS5", "host": "h", "port": 1]])).isEmpty)
 t("duplicate proxy ids are an error", CLIProfileLoader.errors(for: profile(proxies: [["id": "a", "type": "http", "host": "h", "port": 1], ["id": "a", "type": "http", "host": "h2", "port": 2]])).contains { $0.contains("same id") })
 let longPw = String(repeating: "x", count: 256)

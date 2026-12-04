@@ -2,7 +2,7 @@ import Foundation
 
 // a profile as the command line needs it. same layout the app writes when it exports a
 // profile (and keeps per profile in its preferences), read without touching the GUI's state
-struct CLIProxy: Decodable, Equatable {
+struct CLIProxy: Decodable, Equatable, ProxyEntry {
     let id: String
     let name: String
     let type: String
@@ -11,8 +11,9 @@ struct CLIProxy: Decodable, Equatable {
     let username: String?
     let password: String?
     let sendDomain: Bool
+    let chain: [String]?
 
-    enum CodingKeys: String, CodingKey { case id, name, type, host, port, username, password, sendDomain }
+    enum CodingKeys: String, CodingKey { case id, name, type, host, port, username, password, sendDomain, chain }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -25,9 +26,10 @@ struct CLIProxy: Decodable, Equatable {
         password = try c.decodeIfPresent(String.self, forKey: .password)
         // proxies saved before the option existed behave like the app's default
         sendDomain = try c.decodeIfPresent(Bool.self, forKey: .sendDomain) ?? true
+        chain = try c.decodeIfPresent([String].self, forKey: .chain)
     }
 
-    var label: String { "\(type.uppercased()) \(host):\(port)" }
+    var label: String { type.lowercased() == ProxyChain.type ? "CHAIN of \(chain?.count ?? 0)" : "\(type.uppercased()) \(host):\(port)" }
 }
 
 struct CLIProfile {
@@ -122,14 +124,16 @@ enum CLIProfileLoader {
         for p in profile.proxies {
             if !ids.insert(p.id).inserted { out.append("two proxies have the same id '\(p.id)'") }
             if DefaultProxy.reservedActions.contains(p.id) { out.append("a proxy has the id '\(p.id)', which is a rule action and cannot be a proxy id") }
+            let type = p.type.lowercased()
+            if type == ProxyChain.type { continue }   // a chain has no address of its own, ProxyChain.problems checks it
             if p.host.trimmingCharacters(in: .whitespaces).isEmpty { out.append("a \(p.type) proxy has no host") }
             if !(1...65535).contains(p.port) { out.append("proxy \(p.host) has the port \(p.port), it must be 1-65535") }
-            let type = p.type.lowercased()
-            if type != "socks5" && type != "http" { out.append("proxy \(p.label) has the type '\(p.type)', it must be socks5 or http") }
+            if type != "socks5" && type != "http" { out.append("proxy \(p.label) has the type '\(p.type)', it must be socks5, http or chain") }
             if type == "socks5", (p.username?.utf8.count ?? 0) > 255 || (p.password?.utf8.count ?? 0) > 255 {
                 out.append("proxy \(p.label) has a username or password longer than 255 bytes, SOCKS5 can't carry that")
             }
         }
+        out += ProxyChain.problems(in: profile.proxies)
         for (i, rule) in profile.rules.enumerated() {
             let proto = rule["protocol"] as? String ?? "BOTH"
             if !["TCP", "UDP", "BOTH"].contains(proto) { out.append("rule \(i + 1) has the protocol '\(proto)', it must be TCP, UDP or BOTH") }

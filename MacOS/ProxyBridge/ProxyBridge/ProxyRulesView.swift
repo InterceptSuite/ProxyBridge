@@ -412,6 +412,7 @@ struct RuleEditorView: View {
     @State private var selectedProtocol: String
     @State private var selectedAction: String
     @State private var includeLocalhost: Bool
+    @State private var appPickNote = ""
 
     private var isEditMode: Bool { existingRule != nil }
 
@@ -450,8 +451,15 @@ struct RuleEditorView: View {
                         label: "Process / Bundle Identifier",
                         placeholder: "*",
                         text: $processNames,
-                        hint: "Matches the bundle id or the process name. Examples: com.apple.Safari; curl; Google Chrome Helper; *chrome*; *"
+                        hint: "Matches the bundle id or the process name. Examples: com.apple.Safari; curl; Google Chrome Helper; *chrome*; *",
+                        trailingButton: ("Choose App...", chooseApps)
                     )
+                    if !appPickNote.isEmpty {
+                        HStack(alignment: .top, spacing: 4) {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.yellow)
+                            Text(appPickNote).font(.caption).foregroundColor(.secondary)
+                        }
+                    }
                     
                     formField(
                         label: "Target hosts",
@@ -524,11 +532,11 @@ struct RuleEditorView: View {
                         .pickerStyle(.menu)
                         if selectedProtocol == "UDP" || selectedProtocol == "BOTH" {
                             let chosenId = selectedAction == DefaultProxy.action ? viewModel.effectiveDefaultProxy?.id : selectedAction
-                            let isHttp = viewModel.proxyConfigs.first(where: { $0.id == chosenId })?.type.lowercased() == "http"
-                            if isHttp {
+                            let noUDP = viewModel.proxyConfigs.first(where: { $0.id == chosenId }).map { $0.type.lowercased() != "socks5" } ?? false
+                            if noUDP {
                                 HStack(spacing: 4) {
                                     Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.yellow)
-                                    Text("UDP only works with SOCKS5 proxy. HTTP proxies do not support UDP.")
+                                    Text("UDP only works with a SOCKS5 proxy. HTTP proxies and chains do not carry UDP, it goes direct.")
                                         .font(.caption).foregroundColor(.secondary)
                                 }
                             }
@@ -566,18 +574,49 @@ struct RuleEditorView: View {
     }
     
     @ViewBuilder
-    private func formField(label: String, placeholder: String, text: Binding<String>, hint: String) -> some View {
+    private func formField(label: String, placeholder: String, text: Binding<String>, hint: String,
+                           trailingButton: (title: String, action: () -> Void)? = nil) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(label)
                 .fontWeight(.medium)
-            TextField(placeholder, text: text)
-                .textFieldStyle(.roundedBorder)
+            HStack {
+                TextField(placeholder, text: text)
+                    .textFieldStyle(.roundedBorder)
+                if let button = trailingButton {
+                    Button(button.title, action: button.action)
+                }
+            }
             Text(hint)
                 .font(.caption)
                 .foregroundColor(.secondary)
         }
     }
     
+    // the sandbox only lets the app read what the user picks here. a picked app adds its bundle id and the
+    // path of the bundle, so the helpers and programs inside it match too
+    private func chooseApps() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose Apps"
+        panel.message = "Pick the apps this rule is for. Their helper programs are included."
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK else { return }
+
+        var notCovered: [String] = []
+        for appURL in panel.urls {
+            let patterns = AppRulePattern.patterns(for: appURL)
+            if !AppRulePattern.coversHelpers(patterns) { notCovered.append(AppRulePattern.displayName(of: appURL)) }
+            processNames = AppRulePattern.merge(patterns, into: processNames)
+        }
+        if panel.urls.count == 1, ruleName.trimmingCharacters(in: .whitespaces).isEmpty {
+            ruleName = AppRulePattern.displayName(of: panel.urls[0])
+        }
+        appPickNote = notCovered.isEmpty ? "" :
+            "Only the bundle id was added for \(notCovered.joined(separator: ", ")), so its helper programs are not covered. The path has a character a rule cannot hold (; , or *), or it is not an app."
+    }
+
     private func saveRule() {
         let rule = ProxyRule(
             localId: existingRule?.localId ?? UUID().uuidString,
