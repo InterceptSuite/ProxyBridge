@@ -39,7 +39,8 @@ final class DNSMapStore {
         guard !name.isEmpty, !ips.isEmpty else { return }
 
         lock.lock()
-        for ip in ips {
+        for address in ips {
+            let ip = DNSMapStore.key(for: address)
             if map[ip] == nil {
                 map[ip] = []
                 order.append(ip)
@@ -67,7 +68,7 @@ final class DNSMapStore {
     func domains(forIP ip: String) -> [String] {
         lock.lock()
         defer { lock.unlock() }
-        guard let domains = map[ip] else { return [] }
+        guard let domains = map[DNSMapStore.key(for: ip)] else { return [] }
         return domains.reversed().map { $0.name }
     }
 
@@ -78,9 +79,22 @@ final class DNSMapStore {
     func latestDomain(forIP ip: String, maxAge: TimeInterval, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> String? {
         lock.lock()
         defer { lock.unlock() }
-        guard let newest = map[ip]?.last, now - newest.seen <= maxAge,
+        guard let newest = map[DNSMapStore.key(for: ip)]?.last, now - newest.seen <= maxAge,
               DNSMapStore.isSafeHostname(newest.name) else { return nil }
         return newest.name
+    }
+
+    // an ipv6 address has many spellings (2001:db8:0:0:0:0:0:1, 2001:db8::1, upper case, a zone suffix), and
+    // the DNS parser and the flow's destination do not spell it the same way. every key goes through the
+    // same canonical text, so both sides find the same entry
+    static func key(for ip: String) -> String {
+        var text = ip
+        if text.hasPrefix("["), text.hasSuffix("]") { text = String(text.dropFirst().dropLast()) }
+        if let zone = text.firstIndex(of: "%") { text = String(text[..<zone]) }
+        guard text.contains(":"), let address = IPv6Address(text) else { return ip }
+        var buffer = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
+        guard inet_ntop(AF_INET6, [UInt8](address.rawValue), &buffer, socklen_t(INET6_ADDRSTRLEN)) != nil else { return ip }
+        return String(cString: buffer)
     }
 
     // names come straight out of DNS packets, so they can hold any byte. only
