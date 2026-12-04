@@ -221,6 +221,17 @@ Username: (optional)
 Password: (optional)
 ```
 
+#### Proxy Chains
+
+**Add Chain** in Proxy Settings sends traffic through 2 to 6 of your proxies in a row, for example `App -> Proxy A (SOCKS5) -> Proxy B (HTTP) -> destination`. Any mix of SOCKS5 and HTTP proxies works, and the same proxy may appear more than once. A chain is chosen in a rule's action like any other proxy, and it can be the default proxy.
+
+- ProxyBridge connects to the first proxy and asks it to open a connection to the second one, then speaks the second proxy's protocol inside that connection, and so on. Only the last proxy is asked to connect to the real destination. Every proxy needs to be reachable from the one before it, so a later proxy may be an address that only the earlier one can reach.
+- Each proxy keeps its own login and its own "Let proxy resolve DNS" setting. The last proxy's setting decides whether the destination is sent as a name or an address.
+- A proxy sees the traffic that the app itself does not encrypt, and the first proxy also sees the login of the later ones. The first proxy has to allow CONNECT to the next proxy's address and port.
+- Chains carry TCP only. UDP for a rule that uses a chain goes direct, like UDP for an HTTP proxy.
+- A chain holds proxies, not other chains. Deleting a proxy removes it from the chains it is in, and a chain left with fewer than 2 proxies is deleted, with its rules set to Direct. A profile that has a broken chain is refused by the command line.
+- An interception proxy such as Burp Suite should be the last proxy, not an earlier one: an earlier proxy has to pass the traffic through untouched.
+
 ### Proxy Rules
 
 Access proxy rules from **Menu Bar → Proxy → Proxy Rules**.

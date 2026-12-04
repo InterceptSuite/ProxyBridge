@@ -532,11 +532,11 @@ struct RuleEditorView: View {
                         .pickerStyle(.menu)
                         if selectedProtocol == "UDP" || selectedProtocol == "BOTH" {
                             let chosenId = selectedAction == DefaultProxy.action ? viewModel.effectiveDefaultProxy?.id : selectedAction
-                            let isHttp = viewModel.proxyConfigs.first(where: { $0.id == chosenId })?.type.lowercased() == "http"
-                            if isHttp {
+                            let noUDP = viewModel.proxyConfigs.first(where: { $0.id == chosenId }).map { $0.type.lowercased() != "socks5" } ?? false
+                            if noUDP {
                                 HStack(spacing: 4) {
                                     Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.yellow)
-                                    Text("UDP only works with SOCKS5 proxy. HTTP proxies do not support UDP.")
+                                    Text("UDP only works with a SOCKS5 proxy. HTTP proxies and chains do not carry UDP, it goes direct.")
                                         .font(.caption).foregroundColor(.secondary)
                                 }
                             }

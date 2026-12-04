@@ -5,10 +5,11 @@ struct ProxySettingsView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var showAddProxy = false
+    @State private var showAddChain = false
     @State private var editingConfig: ProxyBridgeViewModel.ProxyConfig?
     @State private var deletingConfig: ProxyBridgeViewModel.ProxyConfig?
     @State private var checkingConfig: ProxyBridgeViewModel.ProxyConfig?
-    @State private var affectedRulesCount = 0
+    @State private var impact: (rules: Int, deletedChains: Int, shortenedChains: Int) = (0, 0, 0)
 
     var body: some View {
         VStack(spacing: 0) {
@@ -29,8 +30,8 @@ struct ProxySettingsView: View {
             }
             Button("Cancel", role: .cancel) { deletingConfig = nil }
         } message: {
-            if affectedRulesCount > 0 {
-                Text(verbatim: "\(affectedRulesCount) rule\(affectedRulesCount == 1 ? "" : "s") use this proxy and will be set to Direct.")
+            if impact.rules > 0 || impact.deletedChains > 0 {
+                Text(verbatim: removalMessage)
             } else if deletingConfig?.id == viewModel.effectiveDefaultProxy?.id, viewModel.proxyConfigs.count > 1 {
                 Text("This is the default proxy. The next proxy in the list becomes the default.")
             } else {
@@ -40,8 +41,15 @@ struct ProxySettingsView: View {
         .sheet(isPresented: $showAddProxy) {
             ProxyConfigEditorView(viewModel: viewModel, existing: nil)
         }
+        .sheet(isPresented: $showAddChain) {
+            ProxyChainEditorView(viewModel: viewModel, existing: nil)
+        }
         .sheet(item: $editingConfig) { config in
-            ProxyConfigEditorView(viewModel: viewModel, existing: config)
+            if config.isChain {
+                ProxyChainEditorView(viewModel: viewModel, existing: config)
+            } else {
+                ProxyConfigEditorView(viewModel: viewModel, existing: config)
+            }
         }
         .sheet(item: $checkingConfig) { config in
             ProxyCheckerView(config: config)
@@ -57,6 +65,16 @@ struct ProxySettingsView: View {
                 .font(.title2)
                 .fontWeight(.semibold)
             Spacer()
+            Button(action: { showAddChain = true }) {
+                HStack(spacing: 4) {
+                    Image(systemName: "link")
+                    Text("Add Chain")
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+            }
+            .disabled(viewModel.ordinaryProxies.count < ProxyChain.minHops)
+            .help("Send traffic through several proxies in a row")
             Button(action: { showAddProxy = true }) {
                 HStack(spacing: 4) {
                     Image(systemName: "plus")
@@ -117,7 +135,7 @@ struct ProxySettingsView: View {
                 TableColumn("Server") { config in
                     // build the string first, interpolating an Int into a Text
                     // literal would add a locale grouping separator (1,080)
-                    Text(verbatim: "\(config.host):\(String(config.port))")
+                    Text(verbatim: config.isChain ? chainServers(config) : "\(config.host):\(String(config.port))")
                         .fontDesign(.monospaced)
                 }
                 .width(min: 180, ideal: 220, max: .infinity)
@@ -132,10 +150,14 @@ struct ProxySettingsView: View {
                 .width(40)
 
                 TableColumn("Test") { config in
-                    Button(action: { checkingConfig = config }) {
-                        Label("Test", systemImage: "bolt.horizontal")
+                    if config.isChain {
+                        Text("-").foregroundColor(.secondary)
+                    } else {
+                        Button(action: { checkingConfig = config }) {
+                            Label("Test", systemImage: "bolt.horizontal")
+                        }
+                        .buttonStyle(.borderless)
                     }
-                    .buttonStyle(.borderless)
                 }
                 .width(min: 60, ideal: 80)
 
@@ -174,12 +196,37 @@ struct ProxySettingsView: View {
     }
 
     private func confirmDelete(_ config: ProxyBridgeViewModel.ProxyConfig) {
-        affectedRulesCount = viewModel.rulesUsingProxy(id: config.id)
+        impact = viewModel.removalImpact(of: config)
         deletingConfig = config
     }
 
+    // says everything the deletion does, including the chains it takes down with it
+    private var removalMessage: String {
+        var parts: [String] = []
+        if impact.deletedChains > 0 {
+            parts.append("\(impact.deletedChains) chain\(impact.deletedChains == 1 ? " has" : "s have") fewer than \(ProxyChain.minHops) proxies left and will be deleted")
+        }
+        if impact.shortenedChains > 0 {
+            parts.append("\(impact.shortenedChains) other chain\(impact.shortenedChains == 1 ? " loses" : "s lose") this proxy")
+        }
+        if impact.rules > 0 {
+            parts.append("\(impact.rules) rule\(impact.rules == 1 ? "" : "s") that use\(impact.rules == 1 ? "s" : "") this proxy or those chains will be set to Direct, so that traffic stops going through a proxy")
+        }
+        return parts.joined(separator: ". ") + "."
+    }
+
+    // the servers of a chain in order, e.g. 10.0.0.2:1080 > proxy.example.com:8080
+    private func chainServers(_ chain: ProxyBridgeViewModel.ProxyConfig) -> String {
+        let hops = ProxyChain.hops(of: chain, in: viewModel.proxyConfigs)
+        return hops?.map { "\($0.host):\(String($0.port))" }.joined(separator: " > ") ?? "broken chain"
+    }
+
     private func typeColor(_ type: String) -> Color {
-        type.lowercased() == "socks5" ? .cyan : .orange
+        switch type.lowercased() {
+        case "socks5": return .cyan
+        case ProxyChain.type: return .purple
+        default: return .orange
+        }
     }
 }
 
