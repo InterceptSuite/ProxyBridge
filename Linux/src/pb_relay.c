@@ -772,6 +772,7 @@ static void tcp_job_run(struct job *j)
         struct pb_decision d;
         pb_core_decide(o, &d);
         action = d.action; pid = d.proxy_id;
+        o->proxy_id = pid;                  // the connection log names the proxy the rule chose, not the default
     }
     if (action == PB_ACT_PROXY && pb_core_is_proxy_process(o->pid, pid)) action = PB_ACT_DIRECT;     // a local proxy must not loop through itself
     if (action == PB_ACT_DIRECT) {
@@ -1430,6 +1431,7 @@ static void udp_dgram(const struct sockaddr_in *cli, uint32_t flow_be, const uin
             } else if (act != PB_ACT_DIRECT) {
                 act = PB_ACT_BLOCK;
             }
+            o.proxy_id = pid;                   // the connection log names the proxy the rule chose, not the default
             pb_core_flow_event(&o, act);
             e->action = act;
             e->pid = pid;

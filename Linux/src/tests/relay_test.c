@@ -111,9 +111,10 @@ void pb_core_log(const char *fmt, ...)
     pthread_mutex_unlock(&g_mu);
     if (getenv("VERBOSE")) fprintf(stderr, "  [log] %s\n", b);
 }
+static atomic_int g_ev_px;                // proxy id of the last flow event: the one the connection log names
 void pb_core_flow_event(const struct pb_orig *o, int action)
 {
-    (void)o;
+    atomic_store(&g_ev_px, o->proxy_id);
     atomic_fetch_add(&g_ev, 1);
     if (action == PB_ACT_PROXY) atomic_fetch_add(&g_ev_proxy, 1);
     else if (action == PB_ACT_DIRECT) atomic_fetch_add(&g_ev_direct, 1);
@@ -929,8 +930,9 @@ static void test_tcp_basic(void)
 
     set_decision((struct pb_decision){ PB_ACT_DIRECT, 0 });
     CHECK(tcp_roundtrip("127.0.0.1", g_echo->port, PB_ACT_DECIDE, 0, 5000, false) == 5000, "TCP DECIDE -> DIRECT");
-    set_decision((struct pb_decision){ PB_ACT_PROXY, 1 });
+    set_decision((struct pb_decision){ PB_ACT_PROXY, 3 });
     CHECK(tcp_roundtrip("127.0.0.1", g_echo->port, PB_ACT_DECIDE, 0, 5000, false) == 5000, "TCP DECIDE -> PROXY");
+    CHECK(g_ev_px == 3, "the log names the proxy the decision chose, not the default (got %d)", (int)g_ev_px);
     set_decision((struct pb_decision){ PB_ACT_BLOCK, 0 });
     src = new_src();
     set_tcp(src, "127.0.0.1", g_echo->port, PB_ACT_DECIDE, 0);

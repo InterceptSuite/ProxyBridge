@@ -616,8 +616,9 @@ static bool parse_chain_locked(const char *list, uint32_t self, uint32_t ids[PB_
     *n = 0;
     const char *c = list ? list : "";
     while (*c) {
-        char *end;
-        unsigned long v = strtoul(c, &end, 10);
+        const char *end = c;
+        uint64_t v = 0;                      // no strtoul: glibc 2.38 headers bind it to a 2.38-only symbol (#146)
+        while (*end >= '0' && *end <= '9' && v <= UINT32_MAX) v = v * 10 + (uint64_t)(*end++ - '0');
         const struct pb_proxy *h = end != c && v && v <= UINT32_MAX && v != self ? find_proxy_locked((uint32_t)v) : NULL;
         if (!h || h->type == PROXY_TYPE_CHAIN || *n >= PB_MAX_HOPS) break;
         ids[(*n)++] = (uint32_t)v;

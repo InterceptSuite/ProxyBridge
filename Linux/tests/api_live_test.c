@@ -119,7 +119,7 @@ int main(void)
     printf("== proxy chains (#202)\n");
     {
         ex_seen[0] = 0;
-        uint32_t pf = ProxyBridge_AddProxy("fwd", PROXY_TYPE_SOCKS5, "127.0.0.1", 19083, "", "", err, sizeof err);   // a forwarding SOCKS5 (fwd_socks5.py)
+        uint32_t pf = ProxyBridge_AddProxy("fwd", PROXY_TYPE_SOCKS5, "127.0.0.1", 19084, "", "", err, sizeof err);   // a forwarding SOCKS5 (fwd_socks5.py)
         uint32_t pc3 = ProxyBridge_AddProxy("c3", PROXY_TYPE_HTTP, "127.0.0.1", 19082, "", "", err, sizeof err);
         char ids[64];
         snprintf(ids, sizeof ids, "%u,%u", pf, pc3);
@@ -128,7 +128,7 @@ int main(void)
         const char *bad[] = { "%u", "%u,", "%u,,%u", "%u,999999", "%u,%u" };
         for (int i = 0; i < 5; i++) {
             snprintf(ids, sizeof ids, bad[i], pf, i == 4 ? ch : pc3);
-            char what[96];
+            char what[128];
             snprintf(what, sizeof what, "AddProxy refuses the chain \"%s\" with a reason", ids);
             err[0] = 0;
             check(what, ProxyBridge_AddProxy("bad", PROXY_TYPE_CHAIN, ids, 0, "", "", err, sizeof err) == 0 && err[0]);
@@ -140,7 +140,7 @@ int main(void)
         check("a chain cannot be tested", strstr(out, "cannot be tested") != NULL);
         check("rule -> chain", ProxyBridge_EditRule(r1, "curl", "192.0.2.0/24", "*", RULE_PROTOCOL_TCP, RULE_ACTION_PROXY, ch, err, sizeof err));
         expect("through the chain: the last proxy (HTTP c3) is asked for the destination", "192.0.2.5", "hello-from-C dst=192.0.2.5:80");
-        check("the log shows the whole chain", strstr(ex_seen, "via CHAIN 127.0.0.1:19083 > 127.0.0.1:19082") != NULL);
+        check("the log shows the whole chain", strstr(ex_seen, "via CHAIN 127.0.0.1:19084 > 127.0.0.1:19082") != NULL);
         check("DeleteProxy(c3), a proxy of the chain", ProxyBridge_DeleteProxy(pc3));
         out[0] = 0;
         fetch("192.0.2.5", out, sizeof out);
