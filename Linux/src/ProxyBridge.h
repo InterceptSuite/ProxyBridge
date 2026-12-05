@@ -1,7 +1,7 @@
 #ifndef PROXYBRIDGE_H
 #define PROXYBRIDGE_H
 
-#define PROXYBRIDGE_VERSION "4.1.0"
+#define PROXYBRIDGE_VERSION "4.2.0"
 
 #include <stddef.h>
 #include <stdint.h>

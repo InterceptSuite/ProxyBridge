@@ -162,7 +162,7 @@ class UpdateService {
         if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
             return "v\(version)"
         }
-        return "v4.2.0"
+        return "v4.3.0"
     }
 
     private func isNewerVersion(_ latest: String, _ current: String) -> Bool {
