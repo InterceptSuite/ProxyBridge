@@ -165,7 +165,7 @@ def run_seed(seed):
                 m = re.search(r"\[CONN\] .*\(PID:%d\) -> ([0-9.]+):(\d+) via (.*)" % os.getpid(), line)
                 if not m: continue
                 info = re.sub(r" \(UDP\)$", "", m.group(3).strip())     # UDP flows carry a "(UDP)" marker
-                act = "BLOCK" if info == "BLOCK" else "DIRECT" if info == "DIRECT" else "PROXY"
+                act = "BLOCK" if info == "BLOCK" else "DIRECT" if info.startswith("DIRECT") else "PROXY"   # "DIRECT (no rule)" too
                 seen.setdefault((m.group(1), int(m.group(2))), set()).add(act)
             for k in keep:
                 k.close()

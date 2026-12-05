@@ -209,7 +209,8 @@ sudo ProxyBridge --profile ~/exported.pbprofile    # any .pbprofile file, e.g. e
   "DefaultProxyId": 1,
   "ProxyConfigs": [
     { "Id": 1, "Name": "corp", "Type": "SOCKS5", "Host": "proxy.corp", "Port": "1080", "Username": "", "Password": "", "SendDomainToProxy": true },
-    { "Id": 2, "Name": "web",  "Type": "HTTP",   "Host": "10.0.0.2",   "Port": "8080", "Username": "bob", "Password": "secret" }
+    { "Id": 2, "Name": "web",  "Type": "HTTP",   "Host": "10.0.0.2",   "Port": "8080", "Username": "bob", "Password": "secret" },
+    { "Id": 3, "Name": "both", "Type": "CHAIN",  "Host": "", "Port": "", "Chain": [1, 2] }
   ],
   "ProxyRules": [
     { "Name": "Browsers", "ProcessName": "firefox;chrome", "TargetHosts": "*", "TargetPorts": "80;443", "TargetDomains": "*.github.com",
@@ -219,6 +220,7 @@ sudo ProxyBridge --profile ~/exported.pbprofile    # any .pbprofile file, e.g. e
 ```
 
 - Rules point at proxies by `ProxyConfigId`; `0` means the default proxy (`DefaultProxyId`, otherwise the first proxy). A rule that names a proxy that is not in the file makes the profile invalid, rather than silently routing somewhere else.
+- A `CHAIN` proxy lists the `Id`s of 2 to 6 SOCKS5 or HTTP proxies of the same file in `Chain`, first proxy first (see [Proxy chains](#proxy-chains)).
 - Linux keeps domain names in the host list. On export they are written to `TargetDomains` (as the Windows app does) and merged back on import.
 - Fields this version has no use for (`LogFilters`, ...) are ignored on import. `DnsViaProxy` and `DefaultProxyId` are Linux additions that other apps ignore. `LogEveryConnection` is the same per-profile setting as in the Windows app. `Name` (proxies and rules), `SendDomainToProxy` (per proxy, default `true`) and `LocalhostViaProxy` (per rule, default `false`) mean the same as in the Windows app; a top-level `LocalhostViaProxy` from older profiles is the default for rules that have none of their own. The CLI takes DNS-via-proxy and the connection-log setting from the profile, and uses `--verbose` instead of the logging flag.
 - Disabled rules (`"IsEnabled": false`) are kept in the GUI and skipped by the CLI.
@@ -259,7 +261,7 @@ Cost: DNS from covered processes takes one extra loopback hop (about +90 µs per
 
 - **Font zoom** (Settings menu, `Ctrl` + `+` / `-` / `0`): 60-300 % in steps of 10, saved in the profile (`FontZoom`).
 - **Auto-clear Logs** (Settings menu, on by default, saved in the profile as `AutoClearConnectionLogs`): a log is wiped once it grows past 500 lines. Switched off, each log keeps its recent history (1000 lines for activity, 2000 for connections).
-- **Log Filters...** (Proxy menu): rules for what the connection log shows, saved in the profile as `LogFilters`. A filter has a mode (*Include* or *Exclude*) and optional patterns for process, IP address, port, protocol (*All*/*TCP*/*UDP*) and action (*All*/*Direct*/*Proxy*/*Blocked*); patterns are case-insensitive globs (`*`, `?`), empty or `All` matches anything. Excludes run first (any match hides a line); if there are Include filters, a line must match one of them. Filters apply to new connections as they happen; the traffic itself is not affected.
+- **Log Filters...** (Proxy menu): rules for what the connection log shows, saved in the profile as `LogFilters`. A filter has a mode (*Include* or *Exclude*) and optional patterns for process, IP address, port, protocol (*All*/*TCP*/*UDP*) and action (*All*/*Direct*/*Direct (no rule)*/*Proxy*/*Blocked*; *Direct* covers both kinds, *Direct (no rule)* only traffic no rule matched, which the log shows as `DIRECT (no rule)`); patterns are case-insensitive globs (`*`, `?`), empty or `All` matches anything. Excludes run first (any match hides a line); if there are Include filters, a line must match one of them. Filters apply to new connections as they happen; the traffic itself is not affected.
 - **Start at Boot** (Settings menu, stored in `settings.json`): the service applies the **active profile** when the machine starts and keeps routing after the window is closed (see [The service and the window](#the-service-and-the-window)). Off (default): the service waits for a window, and routing ends when the last window closes. A window without a service (started as root) writes and enables the unit itself instead (`ProxyBridge --print-unit` prints it).
 - **Check for Updates on Startup** (Settings menu, on by default, stored in `settings.json`): asks the update feed in the background when the GUI starts. It stays quiet unless a newer version exists, then offers *Open in Browser*, *Close* or *Don't Check at Startup*. Only an `https` page is ever opened.
 
@@ -268,6 +270,7 @@ Cost: DNS from covered processes takes one extra loopback hop (about +90 µs per
 | Feature | Linux |
 |---|---|
 | Multiple proxies, per-rule proxy, default proxy | yes |
+| Proxy chains (2 to 6 proxies in a row) | yes (TCP; UDP sent to a chain goes direct) |
 | TCP and UDP (SOCKS5 UDP ASSOCIATE), IPv4 and IPv6 destinations | yes (UDP: IPv4, or connected IPv6 sockets; unconnected IPv6 UDP fails closed) |
 | Rules by process, address, CIDR, range, wildcard, port, protocol, domain | yes |
 | Rule names, proxy names, enable/disable, reorder, import/export | yes |
@@ -286,6 +289,16 @@ Cost: DNS from covered processes takes one extra loopback hop (about +90 µs per
 ## Multiple proxies
 
 Add as many proxies as you need (GUI or profile); each rule chooses its own. Proxy hosts may be IP addresses or **host names** (resolved with a 5 s deadline and a cache, so a slow resolver cannot stall traffic). A rule that references a proxy that no longer exists blocks instead of leaking.
+
+## Proxy chains
+
+A chain sends a connection through 2 to 6 proxies in a row: the first proxy is asked to connect to the second, and so on, and the last one connects to the destination. Each proxy uses its own type and login, so SOCKS5 and HTTP can be mixed. In the GUI use **Proxy Settings > Add Chain**, pick the proxies in order, and point rules at the chain like at any proxy; in a profile use the `CHAIN` type shown above.
+
+- **TCP only.** UDP that a rule sends to a chain goes direct, as UDP sent to an HTTP proxy does, and the engine logs a warning naming the rule.
+- **Fails closed.** If a proxy of the chain cannot reach the next one, the connection is dropped and the log names the proxy that failed. A proxy deleted from under a chain drops the chain's connections, never goes around it; the GUI takes a deleted proxy out of its chains (a chain left with fewer than 2 proxies is deleted too) and says so before deleting.
+- **No test.** The Test button checks one proxy; test the proxies of a chain one by one.
+- The next proxy's host name is resolved by the proxy before it, and *DNS via proxy* applies to the last proxy only.
+- The connection log shows `CHAIN host:port > host:port`.
 
 ## Security model
 

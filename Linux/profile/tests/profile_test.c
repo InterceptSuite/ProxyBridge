@@ -119,6 +119,15 @@ static void test_gui_fields(void)
     pbp_free(&p);
     pbp_free(&q);
 
+    // #315: a "Direct (no rule)" filter must load as itself, not fall back to All (an Exclude-All hides every line)
+    CHECK(parse("{ \"LogFilters\": [ { \"Mode\": \"Exclude\", \"Action\": \"direct (NO RULE)\" } ] }", &p, err) == 0);
+    CHECK(p.nfilters == 1 && !strcmp(p.filters[0].action, "Direct (no rule)"));
+    json = pbp_serialize(&p);
+    CHECK(json && pbp_parse(json, strlen(json), &q, err, sizeof err) == 0 && q.nfilters == 1 && !strcmp(q.filters[0].action, "Direct (no rule)"));
+    free(json);
+    pbp_free(&p);
+    pbp_free(&q);
+
     // the zoom must stay in range, whatever the file says
     const char *zooms[] = { "59", "301", "0", "-5", "\"abc\"", "99999999999", "true" };
     for (size_t i = 0; i < sizeof zooms / sizeof *zooms; i++) {
@@ -182,6 +191,15 @@ static void test_filters(void)
     CHECK(pbp_filters_pass(pa, 1, "x", "1.1.1.1", "443", "TCP", "Blocked"));
     CHECK(pbp_filters_pass(pa, 1, "x", "1.1.1.1", "443", "UDP", "Direct"));
     CHECK(pbp_filters_pass(pa, 1, "x", "1.1.1.1", "4433", "UDP", "Blocked"));
+    // #315: hide the traffic no rule matched, keep what the rules did
+    struct pbp_filter nr[] = { flt(true, "", "", "", "All", "Direct (no rule)") };
+    CHECK(!pbp_filters_pass(nr, 1, "avahi", "1.1.1.1", "5353", "UDP", "Direct (no rule)"));
+    CHECK(pbp_filters_pass(nr, 1, "curl", "1.1.1.1", "80", "TCP", "Direct"));                 // a DIRECT rule still shows
+    CHECK(pbp_filters_pass(nr, 1, "curl", "1.1.1.1", "80", "TCP", "Proxy"));
+    struct pbp_filter dr[] = { flt(true, "", "", "", "All", "Direct") };
+    CHECK(!pbp_filters_pass(dr, 1, "x", "1.1.1.1", "80", "TCP", "Direct (no rule)"));           // "Direct" covers both kinds
+    CHECK(!pbp_filters_pass(dr, 1, "x", "1.1.1.1", "80", "TCP", "Direct"));
+    CHECK(pbp_filters_pass(dr, 1, "x", "1.1.1.1", "80", "TCP", "Proxy"));
     struct pbp_filter all[] = { flt(true, "All", "all", "ALL", "all", "ALL") };
     CHECK(!pbp_filters_pass(all, 1, "anything", "9.9.9.9", "1", "UDP", "Direct"));              // the literal word All matches anything
     CHECK(pbp_filters_pass(ex, 1, NULL, NULL, NULL, NULL, NULL));                                // missing fields do not crash
@@ -494,11 +512,43 @@ static void test_fuzz(void)
     CHECK(accepted > 0);
 }
 
+// proxy chains (#202): same JSON as Windows, the hops must be ordinary proxies of the profile
+static void test_chains(void)
+{
+    struct pbp_profile p, q;
+    char err[256];
+    const char *ok = "{ \"ProxyConfigs\": ["
+        "{ \"Id\": 1, \"Type\": \"SOCKS5\", \"Host\": \"a\", \"Port\": \"1080\" },"
+        "{ \"Id\": 2, \"Type\": \"HTTP\", \"Host\": \"b\", \"Port\": \"8080\" },"
+        "{ \"Id\": 3, \"Name\": \"c\", \"Type\": \"chain\", \"Host\": \"\", \"Port\": \"\", \"Chain\": [2, 1] } ],"
+        " \"ProxyRules\": [ { \"ProcessName\": \"x\", \"Action\": \"PROXY\", \"ProxyConfigId\": 3 } ] }";
+    CHECK(parse(ok, &p, err) == 0);
+    CHECK(p.nproxies == 3 && p.proxies[2].type == 2 && p.proxies[2].nhops == 2 && p.proxies[2].hops[0] == 2 && p.proxies[2].hops[1] == 1);
+    CHECK(!strcmp(p.proxies[2].host, "") && p.rules[0].proxy_id == 3);
+    char *json = pbp_serialize(&p);
+    CHECK(json && strstr(json, "\"Type\": \"CHAIN\"") && strstr(json, "\"Chain\": [2, 1]"));
+    CHECK(json && pbp_parse(json, strlen(json), &q, err, sizeof err) == 0 && q.proxies[2].nhops == 2 && q.proxies[2].hops[0] == 2);
+    if (json) pbp_free(&q);
+    free(json);
+    pbp_free(&p);
+
+    const char *bad[] = {
+        "{ \"ProxyConfigs\": [ { \"Id\": 1, \"Type\": \"SOCKS5\", \"Host\": \"a\", \"Port\": 1 }, { \"Id\": 3, \"Type\": \"CHAIN\", \"Chain\": [1] } ] }",
+        "{ \"ProxyConfigs\": [ { \"Id\": 1, \"Type\": \"SOCKS5\", \"Host\": \"a\", \"Port\": 1 }, { \"Id\": 3, \"Type\": \"CHAIN\", \"Chain\": [1, 9] } ] }",
+        "{ \"ProxyConfigs\": [ { \"Id\": 1, \"Type\": \"SOCKS5\", \"Host\": \"a\", \"Port\": 1 }, { \"Id\": 3, \"Type\": \"CHAIN\", \"Chain\": [1, 3] } ] }",
+        "{ \"ProxyConfigs\": [ { \"Id\": 1, \"Type\": \"SOCKS5\", \"Host\": \"a\", \"Port\": 1 }, { \"Id\": 3, \"Type\": \"CHAIN\", \"Chain\": [1, \"1\"] } ] }",
+        "{ \"ProxyConfigs\": [ { \"Id\": 1, \"Type\": \"SOCKS5\", \"Host\": \"a\", \"Port\": 1 }, { \"Id\": 3, \"Type\": \"CHAIN\", \"Chain\": [1,1,1,1,1,1,1] } ] }",
+        "{ \"ProxyConfigs\": [ { \"Id\": 1, \"Type\": \"SOCKS5\", \"Host\": \"a\", \"Port\": 1 }, { \"Id\": 3, \"Type\": \"CHAIN\" } ] }",
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) CHECK(parse(bad[i], &p, err) != 0 && strstr(err, "Chain"));
+}
+
 int main(void)
 {
     test_windows_sample();
     test_roundtrip();
     test_parity_fields();
+    test_chains();
     test_gui_fields();
     test_filters();
     test_settings();

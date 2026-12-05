@@ -393,14 +393,6 @@ static const char *socks5_rep_str(int rep)
     }
 }
 
-static void s5dst_from_orig(struct s5dst *d, const struct pb_orig *o)
-{
-    memset(d, 0, sizeof *d);
-    d->port = o->port;
-    if (o->family == AF_INET) { d->atyp = 1; memcpy(d->addr, o->addr + 12, 4); }
-    else { d->atyp = 4; memcpy(d->addr, o->addr, 16); }
-}
-
 static int socks5_request(struct io *x, const struct pb_proxy *p, uint8_t cmd, const struct s5dst *d, struct s5bnd *b)
 {
     bool auth = p->user[0] != 0;
@@ -666,9 +658,15 @@ static struct {
 } R = { .life = PTHREAD_MUTEX_INITIALIZER, .jmu = PTHREAD_MUTEX_INITIALIZER, .jcv = PTHREAD_COND_INITIALIZER, .wdone = PTHREAD_COND_INITIALIZER,
         .dmu = PTHREAD_MUTEX_INITIALIZER, .fmu = PTHREAD_MUTEX_INITIALIZER, .lfd = -1, .ufd = -1, .stopfd = -1, .tmfd = -1, .uep = -1, .uwake = -1 };
 
-static void proxy_desc(const struct pb_proxy *p, char *out, size_t n)
+// Asks proxy p, reached over x, to connect to host:port (a name or an IP literal). 0 = the tunnel is open.
+static int proxy_connect_to(struct io *x, const struct pb_proxy *p, const char *host, uint16_t port, uint8_t *left, size_t *leftn)
 {
-    snprintf(out, n, "%s %s:%u", p->type == PROXY_TYPE_SOCKS5 ? "SOCKS5" : "HTTP", p->host, p->port);
+    if (p->type != PROXY_TYPE_SOCKS5) return http_connect(x, p, host, port, left, leftn);
+    struct s5dst d = { .atyp = 3, .port = port };
+    if (inet_pton(AF_INET, host, d.addr) == 1) d.atyp = 1;
+    else if (inet_pton(AF_INET6, host, d.addr) == 1) d.atyp = 4;
+    else snprintf(d.host, sizeof d.host, "%s", host);
+    return socks5_request(x, p, 1, &d, NULL);
 }
 
 static void *worker_main(void *arg);
@@ -764,6 +762,7 @@ static void tcp_job_run(struct job *j)
     struct pb_orig *o = &j->o;
     int cfd = j->fd, up = -1, action = o->action;
     uint32_t pid = o->proxy_id;
+    bool norule = false;
     int64_t dl = now_ms() + (int64_t)R.cfg.handshake_timeout_s * 1000;
     char dst[80], err[1024] = "", desc[300];
     uint8_t left[HDR_MAX];
@@ -773,23 +772,26 @@ static void tcp_job_run(struct job *j)
     if (action == PB_ACT_DECIDE) {
         struct pb_decision d;
         pb_core_decide(o, &d);
-        action = d.action; pid = d.proxy_id;
+        action = d.action; pid = d.proxy_id; norule = d.norule;
+        o->proxy_id = pid;                  // the connection log names the proxy the rule chose, not the default
     }
     if (action == PB_ACT_PROXY && pb_core_is_proxy_process(o->pid, pid)) action = PB_ACT_DIRECT;     // a local proxy must not loop through itself
     if (action == PB_ACT_DIRECT) {
-        pb_core_flow_event(o, PB_ACT_DIRECT);
+        pb_core_flow_event(o, norule ? PB_ACT_NORULE : PB_ACT_DIRECT);
         struct sockaddr_storage ss;
         socklen_t sl = orig_to_sa(o, &ss);
         int eno = 0;
         up = connect_addr((struct sockaddr *)&ss, sl, dl, R.stopfd, &eno);
         if (up < 0) snprintf(err, sizeof err, "direct connect to %s failed: %s", dst, strerror(eno));
     } else if (action == PB_ACT_PROXY) {
-        struct pb_proxy px;
-        if (pb_core_get_proxy(pid, &px) != 0) {
+        struct pb_proxy hops[PB_MAX_HOPS], px;
+        int nh = pb_core_get_route(pid, hops);
+        if (nh <= 0) {
             pb_core_flow_event(o, PB_ACT_PROXY);
-            snprintf(err, sizeof err, "no proxy configured (id %u) for %s", pid, dst);
+            snprintf(err, sizeof err, nh ? "no proxy configured (id %u) for %s" : "proxy chain %u: one of its proxies was deleted, dropping %s", pid, dst);
         } else {
-            proxy_desc(&px, desc, sizeof desc);
+            px = hops[0];
+            pb_core_route_desc(hops, nh, desc, sizeof desc);
             pb_core_flow_event(o, PB_ACT_PROXY);
             char cerr[200];
             up = connect_host(px.host, px.port, dl, R.stopfd, cerr, sizeof cerr);
@@ -797,19 +799,18 @@ static void tcp_job_run(struct job *j)
                 snprintf(err, sizeof err, "proxy %s: %s", desc, cerr);
             } else {
                 struct io x = { .fd = up, .dl = dl, .stopfd = R.stopfd };
-                int rc;
-                char hn[256];
-                bool named = px.send_domain && pb_core_name_for(o, hn, sizeof hn) == 0;
-                if (px.type == PROXY_TYPE_SOCKS5) {
-                    struct s5dst d;
-                    s5dst_from_orig(&d, o);
-                    if (named) { d.atyp = 3; snprintf(d.host, sizeof d.host, "%s", hn); }
-                    rc = socks5_request(&x, &px, 1, &d, NULL);
-                } else {
-                    char ip[INET6_ADDRSTRLEN];
-                    fmt_ip(o->family, o->addr, ip, sizeof ip);
-                    rc = http_connect(&x, &px, named ? hn : ip, o->port, left, &leftn);
+                int rc = 0;
+                // chain (#202): each proxy is asked to connect to the next one; only the last is told the destination
+                for (int k = 0; rc == 0 && k + 1 < nh; k++) {
+                    rc = proxy_connect_to(&x, &hops[k], hops[k + 1].host, hops[k + 1].port, left, &leftn);
+                    if (rc) snprintf(x.err + strlen(x.err), sizeof x.err - strlen(x.err), " (proxy %d %s:%u could not reach proxy %d %s:%u)",
+                                     k + 1, hops[k].host, hops[k].port, k + 2, hops[k + 1].host, hops[k + 1].port);
+                    px = hops[k + 1];
                 }
+                char hn[256], ip[INET6_ADDRSTRLEN];
+                bool named = px.send_domain && pb_core_name_for(o, hn, sizeof hn) == 0;
+                fmt_ip(o->family, o->addr, ip, sizeof ip);
+                if (rc == 0) rc = proxy_connect_to(&x, &px, named ? hn : ip, o->port, left, &leftn);
                 if (rc) {
                     snprintf(err, sizeof err, "proxy %s -> %s: %s", desc, dst, x.err);
                     close(up); up = -1;
@@ -837,7 +838,7 @@ static void udp_job_run(struct sess *s)
     int64_t dl = now_ms() + (int64_t)R.cfg.handshake_timeout_s * 1000;
     char cerr[200], desc[300];
     int ctl = -1, up = -1;
-    proxy_desc(&s->proxy, desc, sizeof desc);
+    pb_core_route_desc(&s->proxy, 1, desc, sizeof desc);
     s->ok = false;
     ctl = connect_host(s->proxy.host, s->proxy.port, dl, R.stopfd, cerr, sizeof cerr);
     if (ctl < 0) { snprintf(s->err, sizeof s->err, "%s: %s", desc, cerr); goto out; }
@@ -1410,6 +1411,7 @@ static void udp_dgram(const struct sockaddr_in *cli, uint32_t flow_be, const uin
         if (!keep) {
             int act = o.action;
             uint32_t pid = o.proxy_id;
+            bool norule = false;
             if (!pb_core_udp_sender_ok(&o, ntohs(cli->sin_port))) {
                 udp_droplog("datagram from a process other than the flow's");
                 act = PB_ACT_BLOCK;
@@ -1418,6 +1420,7 @@ static void udp_dgram(const struct sockaddr_in *cli, uint32_t flow_be, const uin
                 pb_core_decide(&o, &d);
                 act = d.action;
                 pid = d.proxy_id;
+                norule = d.norule;
             }
             if (act == PB_ACT_PROXY) {
                 struct pb_proxy px;
@@ -1431,7 +1434,8 @@ static void udp_dgram(const struct sockaddr_in *cli, uint32_t flow_be, const uin
             } else if (act != PB_ACT_DIRECT) {
                 act = PB_ACT_BLOCK;
             }
-            pb_core_flow_event(&o, act);
+            o.proxy_id = pid;                   // the connection log names the proxy the rule chose, not the default
+            pb_core_flow_event(&o, norule && act == PB_ACT_DIRECT ? PB_ACT_NORULE : act);
             e->action = act;
             e->pid = pid;
             e->sid = 0;
@@ -2004,7 +2008,7 @@ static int check_open_tunnel(const struct pb_proxy *proxy, const char *host, uin
 int pb_relay_check_proxy(const struct pb_proxy *proxy, const char *host, uint16_t port, pb_check_cb cb, void *user)
 {
     char desc[300], err[256] = "";
-    proxy_desc(proxy, desc, sizeof desc);
+    pb_core_route_desc(proxy, 1, desc, sizeof desc);
     chk(cb, user, "Proxy: %s (%s)%s", proxy->name, desc, proxy->user[0] ? ", with credentials" : ", no credentials");
     chk(cb, user, "Target: %s:%u", host, port);
 

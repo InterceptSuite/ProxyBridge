@@ -258,6 +258,76 @@ static void submit_bad_px(GtkWidget *d, gpointer arg) {
 
 static ProxyData *proxy_named(const char *name) { return find_proxy_by_name(name); }
 
+// proxy chains (#202): the chain editor picks proxies from its drop-down (HTTP and SOCKS5 proxies only, in list order)
+typedef struct { const char *name; int picks[PB_MAX_HOPS]; int n; } ChainForm;
+static char *chain_error;
+static void fill_chain(GtkWidget *d, gpointer arg) {
+    ChainForm *f = arg;
+    set_text(d, "ch_name", f->name);
+    for (int k = 0; k < f->n; k++) {
+        set_combo(d, "ch_pick", f->picks[k]);
+        GtkWidget *b = find_in(d, "ch_add");
+        CHECK(b != NULL);
+        if (b) gtk_button_clicked(GTK_BUTTON(b));
+    }
+}
+static void see_chain_error(GtkWidget *d, gpointer arg) { (void)arg; g_free(chain_error); chain_error = get_text(d, "ch_error"); }
+static void submit_bad_chain(GtkWidget *d, gpointer arg) {
+    fill_chain(d, arg);
+    arm("dlg_chain", see_chain_error, NULL, GTK_RESPONSE_CANCEL);
+}
+
+// Runs inside the proxy dialog with only p1x in the list, and leaves it that way.
+static void chains_body(void) {
+    STEP("proxy chains");
+    arm("dlg_proxy", fill_px, px("p3", 1, "127.0.0.1", "19081", "", "", true), GTK_RESPONSE_ACCEPT);
+    click("px_add");
+    arm("dlg_proxy", fill_px, px("p4", 0, "127.0.0.1", "19082", "", "", true), GTK_RESPONSE_ACCEPT);
+    click("px_add");
+    CHECK(proxy_named("p3") && proxy_named("p4"));
+
+    static ChainForm one = { "c1", { 1 }, 1 };
+    arm("dlg_chain", submit_bad_chain, &one, GTK_RESPONSE_ACCEPT);
+    click("px_add_chain");
+    CHECK_STR(chain_error, "A chain needs at least 2 proxies.");
+    CHECK(proxy_named("c1") == NULL);
+
+    static ChainForm c1 = { "c1", { 1, 2, 1 }, 3 };          // p3 > p4 > p3: the same proxy may be in a chain twice
+    arm("dlg_chain", fill_chain, &c1, GTK_RESPONSE_ACCEPT);
+    click("px_add_chain");
+    ProxyData *c = proxy_named("c1");
+    CHECK(c && c->type == PROXY_TYPE_CHAIN && c->id != 0 && c->nhops == 3);
+    CHECK(c && !strcmp(c->hops[0], "p3") && !strcmp(c->hops[1], "p4") && !strcmp(c->hops[2], "p3"));
+    CHECK(model_rows("proxy_tree") == 4);
+
+    STEP("renaming a proxy renames it in the chain");
+    select_row("proxy_tree", 2);
+    arm("dlg_proxy", fill_px, px("p4r", 0, "127.0.0.1", "19082", "", "", true), GTK_RESPONSE_ACCEPT);
+    click("px_edit");
+    CHECK(c && !strcmp(c->hops[1], "p4r"));
+
+    STEP("deleting a proxy of the chain");
+    RuleData *r = g_malloc0(sizeof *r);                      // a rule that uses the chain
+    r->process_name = g_strdup("x"); r->action = RULE_ACTION_PROXY; r->proxy_name = g_strdup("c1"); r->enabled = true;
+    g_rules_list = g_list_append(g_rules_list, r);
+    select_row("proxy_tree", 1);
+    arm_msg(GTK_RESPONSE_YES);
+    click("px_delete");
+    CHECK_HAS(last_msg, "used by 1 proxy chain");
+    CHECK_HAS(last_msg, "deleted too");                       // only p4r is left: the chain goes
+    CHECK(proxy_named("p3") == NULL && proxy_named("c1") == NULL);
+    CHECK(r->proxy_name == NULL);                             // its rule falls back to the default proxy
+    g_rules_list = g_list_remove(g_rules_list, r);
+    free_rule_data(r);
+
+    select_row("proxy_tree", 1);
+    arm_msg(GTK_RESPONSE_YES);
+    click("px_delete");
+    CHECK(last_msg && !strstr(last_msg, "chain"));
+    CHECK(g_list_length(g_proxies_list) == 1 && proxy_named("p1x"));
+    CHECK_STR(g_default_proxy, "p1x");
+}
+
 static void proxies_body(GtkWidget *dlg, gpointer arg) {
     (void)arg;
     STEP("proxy dialog open");
@@ -339,6 +409,7 @@ static void proxies_body(GtkWidget *dlg, gpointer arg) {
     CHECK_HAS(out, "Result: PASSED");
     g_free(out);
 
+    chains_body();
     gtk_dialog_response(GTK_DIALOG(dlg), GTK_RESPONSE_CLOSE);
 }
 
@@ -1070,7 +1141,7 @@ static void fill_flt(GtkWidget *d, gpointer arg)
     set_combo(d, "flt_mode", !strcmp(f->mode, "Exclude") ? 1 : 0);
     set_text(d, "flt_process", f->proc); set_text(d, "flt_ip", f->ip); set_text(d, "flt_port", f->port);
     set_combo(d, "flt_proto", !strcmp(f->proto, "TCP") ? 1 : !strcmp(f->proto, "UDP") ? 2 : 0);
-    set_combo(d, "flt_action", !strcmp(f->action, "Direct") ? 1 : !strcmp(f->action, "Proxy") ? 2 : !strcmp(f->action, "Blocked") ? 3 : 0);
+    set_combo(d, "flt_action", !strcmp(f->action, "Direct") ? 1 : !strcmp(f->action, "Direct (no rule)") ? 2 : !strcmp(f->action, "Proxy") ? 3 : !strcmp(f->action, "Blocked") ? 4 : 0);
 }
 
 static FltForm *ff(const char *mode, const char *proc, const char *ip, const char *port, const char *proto, const char *action)

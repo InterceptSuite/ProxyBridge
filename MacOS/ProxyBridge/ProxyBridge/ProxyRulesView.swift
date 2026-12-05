@@ -213,9 +213,25 @@ struct ProxyRulesView: View {
                             .buttonStyle(.borderless)
                             .foregroundColor(.red)
                             .help("Delete")
+
+                            // rules apply top to bottom, so the order matters
+                            let index = rules.firstIndex(where: { $0.id == rule.id }) ?? 0
+                            Button(action: { moveRule(at: index, by: -1) }) {
+                                Image(systemName: "arrow.up")
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(index == 0)
+                            .help("Move Up")
+
+                            Button(action: { moveRule(at: index, by: 1) }) {
+                                Image(systemName: "arrow.down")
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(index == rules.count - 1)
+                            .help("Move Down")
                         }
                     }
-                    .width(60)
+                    .width(110)
 
                     TableColumn("SR") { rule in
                         let index = (rules.firstIndex(where: { $0.id == rule.id }) ?? 0) + 1
@@ -333,6 +349,12 @@ struct ProxyRulesView: View {
     private func deleteRule(_ rule: ProxyRule) {
         rules.removeAll { $0.localId == rule.localId }
         selectedRuleIds.remove(rule.localId)
+        saveAndSync()
+    }
+
+    private func moveRule(at index: Int, by offset: Int) {
+        guard rules.indices.contains(index), rules.indices.contains(index + offset) else { return }
+        rules.swapAt(index, index + offset)
         saveAndSync()
     }
 

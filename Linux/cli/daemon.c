@@ -496,9 +496,13 @@ static void apply_active_profile(void)
     ProxyBridge_SetLogEveryConnection(prof.log_every);
     uint32_t ids[PBP_MAX_PROXIES + 1] = { 0 };
     bool ok = true;
+    for (int chains = 0; chains < 2 && ok; chains++)      // a chain names its proxies by id: they are added first
     for (size_t i = 0; i < prof.nproxies && ok; i++) {
         const struct pbp_proxy *p = &prof.proxies[i];
-        ids[i] = ProxyBridge_AddProxy(p->name, p->type ? PROXY_TYPE_SOCKS5 : PROXY_TYPE_HTTP, p->host, p->port, p->user, p->pass, err, sizeof err);
+        if ((p->type == PROXY_TYPE_CHAIN) != chains) continue;
+        char hops[80];
+        if (chains) pbp_chain_ids(&prof, p, ids, hops, sizeof hops);
+        ids[i] = ProxyBridge_AddProxy(p->name, (ProxyType)p->type, chains ? hops : p->host, p->port, p->user, p->pass, err, sizeof err);
         if (!ids[i]) { dlog("profile '%s': proxy '%s': %s", active, p->name, err); ok = false; break; }
         if (!p->send_domain) ProxyBridge_SetProxySendDomain(ids[i], false);
     }
@@ -614,7 +618,7 @@ static void handle(struct client *c, pb_msg *m)
         NEED(6 + base);
         uint64_t pid = 0, type, port;
         if (edit && !pu(ARG(0), 0xffffffffu, &pid)) { reply_err(c, id, "bad proxy id"); return; }
-        if (!pu(ARG(base + 1), 1, &type) || !pu(ARG(base + 3), 65535, &port)) { reply_err(c, id, "bad proxy type or port"); return; }
+        if (!pu(ARG(base + 1), PROXY_TYPE_CHAIN, &type) || !pu(ARG(base + 3), 65535, &port)) { reply_err(c, id, "bad proxy type or port"); return; }
         if (edit) {
             if (!ProxyBridge_EditProxy((uint32_t)pid, ARG(base), (ProxyType)type, ARG(base + 2), (uint16_t)port, ARG(base + 4), ARG(base + 5), err, sizeof err))
                 reply_err(c, id, err[0] ? err : "unknown proxy");

@@ -86,6 +86,19 @@ int pb_core_get_proxy(uint32_t id, struct pb_proxy *out)
     *out = g_px[id];
     return 0;
 }
+int pb_core_get_route(uint32_t id, struct pb_proxy hops[PB_MAX_HOPS])     // same rules as the core: a missing hop drops the chain
+{
+    struct pb_proxy p;
+    if (pb_core_get_proxy(id, &p) != 0) return -1;
+    if (p.type != PROXY_TYPE_CHAIN) { hops[0] = p; return 1; }
+    for (int k = 0; k < p.nhops; k++)
+        if (!p.hops[k] || pb_core_get_proxy(p.hops[k], &hops[k]) != 0 || hops[k].type == PROXY_TYPE_CHAIN) return 0;
+    return p.nhops;
+}
+void pb_core_route_desc(const struct pb_proxy *hops, int n, char *out, size_t size)
+{
+    snprintf(out, size, "%s, %d hops", hops[0].name, n);
+}
 void pb_core_log(const char *fmt, ...)
 {
     char b[512];
@@ -98,9 +111,10 @@ void pb_core_log(const char *fmt, ...)
     pthread_mutex_unlock(&g_mu);
     if (getenv("VERBOSE")) fprintf(stderr, "  [log] %s\n", b);
 }
+static atomic_int g_ev_px;                // proxy id of the last flow event: the one the connection log names
 void pb_core_flow_event(const struct pb_orig *o, int action)
 {
-    (void)o;
+    atomic_store(&g_ev_px, o->proxy_id);
     atomic_fetch_add(&g_ev, 1);
     if (action == PB_ACT_PROXY) atomic_fetch_add(&g_ev_proxy, 1);
     else if (action == PB_ACT_DIRECT) atomic_fetch_add(&g_ev_direct, 1);
@@ -916,8 +930,9 @@ static void test_tcp_basic(void)
 
     set_decision((struct pb_decision){ PB_ACT_DIRECT, 0 });
     CHECK(tcp_roundtrip("127.0.0.1", g_echo->port, PB_ACT_DECIDE, 0, 5000, false) == 5000, "TCP DECIDE -> DIRECT");
-    set_decision((struct pb_decision){ PB_ACT_PROXY, 1 });
+    set_decision((struct pb_decision){ PB_ACT_PROXY, 3 });
     CHECK(tcp_roundtrip("127.0.0.1", g_echo->port, PB_ACT_DECIDE, 0, 5000, false) == 5000, "TCP DECIDE -> PROXY");
+    CHECK(g_ev_px == 3, "the log names the proxy the decision chose, not the default (got %d)", (int)g_ev_px);
     set_decision((struct pb_decision){ PB_ACT_BLOCK, 0 });
     src = new_src();
     set_tcp(src, "127.0.0.1", g_echo->port, PB_ACT_DECIDE, 0);
@@ -989,6 +1004,49 @@ static void test_tcp_bad_proxy(void)
     fd = relay_connect(src);
     CHECK(closed_by_relay(fd, 5000) && log_has("connection refused by target"), "SOCKS5 REP code mapped in log");
     close(fd);
+}
+
+static void set_chain(uint32_t id, int n, const uint32_t *hops)
+{
+    memset(&g_px[id], 0, sizeof g_px[id]);
+    g_px[id].id = id; g_px[id].type = PROXY_TYPE_CHAIN; snprintf(g_px[id].name, 64, "chain%u", id);
+    memcpy(g_px[id].hops, hops, (size_t)n * sizeof *hops);
+    g_px[id].nhops = n;
+    g_px_used[id] = true;
+}
+
+// proxy chains (#202): every hop is asked for the next one with its own credentials, the last one for the destination
+static void test_tcp_chain(void)
+{
+    set_chain(14, 2, (uint32_t[]){ 2, 4 });
+    CHECK(tcp_roundtrip("127.0.0.1", g_echo->port, PB_ACT_PROXY, 14, 100000, false) == 100000, "chain SOCKS5 (auth) > HTTP (auth)");
+    set_chain(14, 3, (uint32_t[]){ 3, 1, 4 });
+    CHECK(tcp_roundtrip("127.0.0.1", g_echo->port, PB_ACT_PROXY, 14, 100000, false) == 100000, "chain HTTP > SOCKS5 > HTTP (auth)");
+    set_chain(14, 2, (uint32_t[]){ 1, 5 });
+    uint16_t src = new_src();
+    set_tcp(src, "127.0.0.1", g_echo->port, PB_ACT_PROXY, 14);
+    int fd = relay_connect(src);
+    char b[16] = { 0 };
+    CHECK(fd >= 0 && rd_full(fd, b, 8) == 0 && !memcmp(b, "LEFTOVER", 8), "chain: the last HTTP hop's leftover bytes reach the client");
+    if (fd >= 0) close(fd);
+
+    log_clear();
+    set_proxy(6, PROXY_TYPE_SOCKS5, free_port(), NULL, NULL);
+    set_chain(14, 2, (uint32_t[]){ 1, 6 });
+    src = new_src();
+    set_tcp(src, "127.0.0.1", g_echo->port, PB_ACT_PROXY, 14);
+    fd = relay_connect(src);
+    CHECK(closed_by_relay(fd, 5000) && log_has("proxy 1 127.0.0.1:") && log_has("could not reach proxy 2"), "chain: a hop that cannot reach the next one is named in the log");
+    close(fd);
+
+    log_clear();
+    set_chain(14, 2, (uint32_t[]){ 1, 12 });      // 12 is not a proxy: the chain is dropped, never shortened
+    src = new_src();
+    set_tcp(src, "127.0.0.1", g_echo->port, PB_ACT_PROXY, 14);
+    fd = relay_connect(src);
+    CHECK(closed_by_relay(fd, 5000) && log_has("was deleted"), "chain with a missing proxy: client closed + logged");
+    close(fd);
+    g_px_used[14] = false;
 }
 
 static void sink_handler(int fd, const struct srvcfg *c)
@@ -1994,6 +2052,7 @@ int main(void)
     RUN(test_tcp_basic);
     RUN(test_tcp_identity);
     RUN(test_tcp_bad_proxy);
+    RUN(test_tcp_chain);
     RUN(test_tcp_halfclose);
     RUN(test_sigpipe);
     RUN(test_udp);

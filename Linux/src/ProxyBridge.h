@@ -18,8 +18,10 @@ typedef void (*ConnectionCallback)(const char* process_name, uint32_t pid, const
 
 typedef enum {
     PROXY_TYPE_HTTP = 0,
-    PROXY_TYPE_SOCKS5 = 1
+    PROXY_TYPE_SOCKS5 = 1,
+    PROXY_TYPE_CHAIN = 2     /* 2 to PB_MAX_HOPS other proxies in a row, see ProxyBridge_AddProxy */
 } ProxyType;
+#define PB_MAX_HOPS 6
 
 typedef enum {
     RULE_ACTION_PROXY = 0,
@@ -35,7 +37,11 @@ typedef enum {
 
 /* ---- Proxy configurations -------------------------------------------------------------------------------------------
  * Any number of proxies can be registered. Ids are non-zero and stable until the proxy is deleted.
- * Returns 0 on failure (the reason is written to err, if given). */
+ * Returns 0 on failure (the reason is written to err, if given).
+ * Proxy chain (#202, as on Windows): type PROXY_TYPE_CHAIN, host = the ids of 2 to PB_MAX_HOPS existing HTTP/SOCKS5 proxies in
+ * order ("3,1"), port/username/password ignored (every hop uses its own). The first proxy is asked to connect to the second, and
+ * so on; the last one to the destination. A hop that is later deleted drops the chain's connections, nothing goes around it.
+ * TCP only: UDP that a rule sends to a chain goes direct, as UDP to an HTTP proxy does. */
 PB_API uint32_t ProxyBridge_AddProxy(const char* name, ProxyType type, const char* host, uint16_t port,
                               const char* username, const char* password, char* err, size_t err_size);
 PB_API bool     ProxyBridge_EditProxy(uint32_t proxy_id, const char* name, ProxyType type, const char* host, uint16_t port,

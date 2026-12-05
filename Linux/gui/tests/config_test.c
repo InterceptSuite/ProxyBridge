@@ -20,6 +20,7 @@ static size_t g_filters_seen;
 void gui_logs_set_filters(const struct pbp_filter *f, size_t n) { (void)f; g_filters_seen = n; }
 
 void free_proxy_data(ProxyData *p) {
+    for (int k = 0; k < p->nhops; k++) g_free(p->hops[k]);
     g_free(p->name); g_free(p->host); g_free(p->username); g_free(p->password); g_free(p);
 }
 
@@ -111,6 +112,22 @@ static void test_pbprofile(const char *dir) {
     CHECK(imp && strcmp(((RuleData *)g_list_last(imp->rules)->data)->target_hosts, "*.github.com") == 0);
     Profile *imp2 = profile_import(out, err, sizeof err);
     CHECK(imp2 && imp && strcmp(imp2->name, imp->name) != 0);
+
+    // proxy chains (#202): names in the GUI, Ids in the file (list position + 1 on export)
+    char *chain = g_strdup_printf("%s/chain.pbprofile", dir);
+    g_file_set_contents(chain, "{\"ProxyConfigs\":[{\"Id\":5,\"Name\":\"a\",\"Type\":\"SOCKS5\",\"Host\":\"h\",\"Port\":\"1\"},"
+        "{\"Id\":9,\"Name\":\"b\",\"Type\":\"HTTP\",\"Host\":\"h\",\"Port\":\"2\"},"
+        "{\"Id\":2,\"Name\":\"c\",\"Type\":\"CHAIN\",\"Host\":\"\",\"Port\":\"\",\"Chain\":[9,5]}],"
+        "\"ProxyRules\":[{\"ProcessName\":\"x\",\"Action\":\"PROXY\",\"ProxyConfigId\":2}]}", -1, NULL);
+    Profile *ch = profile_import(chain, err, sizeof err);
+    ProxyData *c = ch ? g_list_nth_data(ch->proxies, 2) : NULL;
+    CHECK(c && c->type == PROXY_TYPE_CHAIN && c->nhops == 2 && !strcmp(c->hops[0], "b") && !strcmp(c->hops[1], "a"));
+    CHECK(ch && !strcmp(((RuleData *)ch->rules->data)->proxy_name, "c"));
+    CHECK(ch && profile_export(ch, chain, err, sizeof err));
+    char *cj = NULL;
+    CHECK(g_file_get_contents(chain, &cj, NULL, NULL) && strstr(cj, "\"Type\": \"CHAIN\"") && strstr(cj, "\"Chain\": [2, 1]") && strstr(cj, "\"ProxyConfigId\": 3"));
+    g_free(cj);
+    g_free(chain);
 
     // a hostile or damaged file is refused and changes nothing
     guint before = g_list_length(g_profiles);

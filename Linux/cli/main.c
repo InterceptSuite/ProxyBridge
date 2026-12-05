@@ -303,20 +303,32 @@ int main(int argc, char *argv[])
 
     uint32_t ids[PBP_MAX_PROXIES + 1] = { 0 };
     printf("Proxies: %zu\n", prof.nproxies);
+    for (int chains = 0; chains < 2; chains++)            // a chain names its proxies by id: they are added first
     for (size_t i = 0; i < prof.nproxies; i++)
     {
         const struct pbp_proxy* p = &prof.proxies[i];
-        ids[i] = ProxyBridge_AddProxy(p->name, p->type ? PROXY_TYPE_SOCKS5 : PROXY_TYPE_HTTP, p->host, p->port, p->user, p->pass, err, sizeof(err));
+        if ((p->type == PROXY_TYPE_CHAIN) != chains)
+            continue;
+        char hops[80];
+        if (chains)
+            pbp_chain_ids(&prof, p, ids, hops, sizeof(hops));
+        ids[i] = ProxyBridge_AddProxy(p->name, (ProxyType)p->type, chains ? hops : p->host, p->port, p->user, p->pass, err, sizeof(err));
         if (!ids[i])
         {
-            fprintf(stderr, "ERROR: Proxy '%s' (%s:%u): %s\n", p->name, p->host, p->port, err);
+            if (chains)
+                fprintf(stderr, "ERROR: Proxy chain '%s': %s\n", p->name, err);
+            else
+                fprintf(stderr, "ERROR: Proxy '%s' (%s:%u): %s\n", p->name, p->host, p->port, err);
             pbp_free(&prof);
             return 1;
         }
         if (!p->send_domain)
             ProxyBridge_SetProxySendDomain(ids[i], false);
-        printf("  [%zu] %s %s://%s:%u%s%s\n", i + 1, p->name, p->type ? "socks5" : "http", p->host, p->port,
-               p->user[0] ? " (auth)" : "", p->send_domain ? "" : " (dns:local)");
+        if (chains)
+            printf("  [%zu] %s chain of %d proxies\n", i + 1, p->name, p->nhops);
+        else
+            printf("  [%zu] %s %s://%s:%u%s%s\n", i + 1, p->name, p->type ? "socks5" : "http", p->host, p->port,
+                   p->user[0] ? " (auth)" : "", p->send_domain ? "" : " (dns:local)");
     }
     if (prof.default_proxy_id)
         for (size_t i = 0; i < prof.nproxies; i++)

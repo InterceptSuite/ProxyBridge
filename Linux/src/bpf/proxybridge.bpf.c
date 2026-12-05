@@ -23,6 +23,7 @@ struct task_struct { struct mm_struct *mm; };
 #define ACT_DIRECT 1
 #define ACT_BLOCK  2
 #define ACT_DECIDE 3
+#define ACT_NORULE 4    // direct because no rule applies; logged as such (#315), handled like ACT_DIRECT
 
 #define M_NO 0
 #define M_YES 1
@@ -121,15 +122,15 @@ static __always_inline int implicit_direct(const struct pb_orig *o)
 // Sets o->proxy_id for ACT_PROXY.
 static __always_inline int decide(struct pb_orig *o)
 {
-    if (!cfg.enabled || cfg.paused || o->pid == cfg.self_tgid) return ACT_DIRECT;
-    if (cfg.n_exempt && bpf_map_lookup_elem(&exempt, &o->pid)) return ACT_DIRECT;
+    if (!cfg.enabled || cfg.paused) return ACT_NORULE;
+    if (cfg.n_exempt && bpf_map_lookup_elem(&exempt, &o->pid)) return ACT_NORULE;
     int tap = o->port == 53 && cfg.dns_tap;
     // Loopback joins the rule walk only when some rule asks for it; the resolver stub (port 53) and the relay itself never do.
     int lo = cfg.n_localhost && is_loopback(o) && o->port != 53 && o->port != cfg.tcp_port && o->port != cfg.udp_port;
-    if (!tap && !lo && implicit_direct(o)) return ACT_DIRECT;
+    if (!tap && !lo && implicit_direct(o)) return ACT_NORULE;
 
     struct mm_struct *mm = bpf_get_current_task_btf()->mm;
-    if (!mm) return ACT_DIRECT;
+    if (!mm) return ACT_NORULE;
     struct pb_exe_key key = {};
     key.dev = mm->exe_file->f_inode->i_sb->s_dev;
     key.ino = mm->exe_file->f_inode->i_ino;
@@ -143,7 +144,7 @@ static __always_inline int decide(struct pb_orig *o)
     if (!c || c->n > PB_RULES_PER_CLASS) return ACT_DECIDE;
     if (tap) {
         if (c->tap) return ACT_DECIDE;
-        if (implicit_direct(o)) return ACT_DIRECT;
+        if (implicit_direct(o)) return ACT_NORULE;
     }
 
     __u32 ip4 = o->family == AF_INET ? bpf_ntohl(*(const __u32 *)(o->addr + 12)) : 0;
@@ -158,13 +159,13 @@ static __always_inline int decide(struct pb_orig *o)
         int m = rule_match(r, ri, o->family, ip4, o->port);
         if (m == M_NO) continue;
         if (m == M_MAYBE) return ACT_DECIDE;
-        if (lo && !(r->action == ACT_PROXY && (r->flags & PB_RF_LOCALHOST))) return ACT_DIRECT;
+        if (lo && !(r->action == ACT_PROXY && (r->flags & PB_RF_LOCALHOST))) return ACT_NORULE;   // loopback: the rule does not apply
         if (r->action != ACT_PROXY) return r->action;
         if (o->proto == IPPROTO_UDP && (r->flags & PB_RF_UDP_DIRECT)) return ACT_DIRECT;
         o->proxy_id = r->proxy_id;
         return ACT_PROXY;
     }
-    return ACT_DIRECT;
+    return ACT_NORULE;
 }
 
 static __always_inline void emit(const struct pb_orig *o, int action)
@@ -235,8 +236,9 @@ static __always_inline __u32 udp_flow_addr(struct pb_orig *o)
 // 0: leave the call untouched, 1: redirected to the relay, -1: block.
 static __always_inline int route(struct pb_orig *o)
 {
+    if (o->pid == cfg.self_tgid) return 0;     // the relay's own upstream sockets: not logged, the app's line covers them
     int act = decide(o);
-    if (act == ACT_DIRECT || act == ACT_BLOCK) {
+    if (act == ACT_DIRECT || act == ACT_BLOCK || act == ACT_NORULE) {
         emit(o, act);
         return act == ACT_BLOCK ? -1 : 0;
     }

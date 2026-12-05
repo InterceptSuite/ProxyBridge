@@ -221,6 +221,7 @@ static ProxyData *copy_proxy(const ProxyData *src) {
     d->username = g_strdup(src->username ? src->username : "");
     d->password = g_strdup(src->password ? src->password : "");
     d->send_domain = src->send_domain;
+    for (d->nhops = 0; d->nhops < src->nhops; d->nhops++) d->hops[d->nhops] = g_strdup(src->hops[d->nhops]);
     return d;
 }
 
@@ -328,7 +329,11 @@ static void profile_to_pbp(const Profile *prof, struct pbp_profile *out) {
         struct pbp_proxy *x = &out->proxies[id++];
         x->id = id;
         x->name = p->name;
-        x->type = p->type == PROXY_TYPE_HTTP ? 0 : 1;
+        x->type = p->type;
+        for (int k = 0; k < p->nhops; k++) {             // file ids are list positions + 1
+            int at = g_list_index(prof->proxies, find_in_list(prof->proxies, p->hops[k]));
+            if (at >= 0) x->hops[x->nhops++] = (uint32_t)at + 1;
+        }
         x->host = p->host;
         x->port = p->port;
         x->user = p->username ? p->username : (char *)"";
@@ -364,7 +369,11 @@ static void fill_profile_from_pbp(Profile *p, const struct pbp_profile *src) {
         const struct pbp_proxy *x = &src->proxies[i];
         ProxyData *px = g_malloc0(sizeof(ProxyData));
         px->name = g_strdup(x->name);
-        px->type = x->type ? PROXY_TYPE_SOCKS5 : PROXY_TYPE_HTTP;
+        px->type = (ProxyType)x->type;
+        for (int k = 0; k < x->nhops; k++) {
+            const struct pbp_proxy *h = pbp_find_proxy(src, x->hops[k]);
+            if (h) px->hops[px->nhops++] = g_strdup(h->name);
+        }
         px->host = g_strdup(x->host);
         px->port = x->port;
         px->username = g_strdup(x->user);
