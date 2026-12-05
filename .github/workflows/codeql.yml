@@ -1,14 +1,17 @@
 name: "CodeQL"
 
-# security scan only, on pull requests to master
+# security scan only, on pull requests to master: Windows (C), macOS (Swift), iOS (Swift), Android (Java), Linux (C)
 on:
   pull_request:
     branches: [ "master" ]
+  # manual run from the Actions tab (Run workflow, pick the branch, for example master)
+  workflow_dispatch:
 
 jobs:
 
   analyze-windows:
     name: Analyze (c-cpp, windows)
+    if: github.event_name != 'workflow_dispatch' || github.actor == 'Anof-cyber'   # manual runs: owner only
     runs-on: windows-latest
     permissions:
       security-events: write
@@ -89,6 +92,7 @@ jobs:
 
   analyze-macos:
     name: Analyze (swift, macos)
+    if: github.event_name != 'workflow_dispatch' || github.actor == 'Anof-cyber'   # manual runs: owner only
     runs-on: macos-latest
     permissions:
       security-events: write
@@ -148,8 +152,94 @@ jobs:
         with:
           category: "/language:swift"
 
+  analyze-ios:
+    name: Analyze (swift, ios)
+    if: github.event_name != 'workflow_dispatch' || github.actor == 'Anof-cyber'   # manual runs: owner only
+    runs-on: macos-latest
+    timeout-minutes: 45
+    permissions:
+      security-events: write
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Set up Xcode
+        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
+        with:
+          xcode-version: latest-stable
+
+      # the fetched tunnel library (C) is built before CodeQL starts: it is third-party code, not ours to scan
+      - name: Build the tunnel library and generate the project
+        run: |
+          brew install xcodegen
+          bash iOS/Vendor/build-hev.sh
+          cd iOS && xcodegen generate
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@8aad20d150bbac5944a9f9d289da16a4b0d87c1e # v4
+        with:
+          languages: swift
+
+      # the ProxyBridge target embeds the Tunnel extension, so this compiles App, Shared and Tunnel
+      - name: Build (no signing)
+        run: |
+          cd iOS
+          xcodebuild -project ProxyBridge.xcodeproj -target ProxyBridge -configuration Release -sdk iphoneos \
+            CODE_SIGNING_ALLOWED=NO SYMROOT="$RUNNER_TEMP/build" build
+
+      # iOS/tests holds the test programs (built by iOS/tests/run.sh), not shipped. Fail instead of silently losing
+      # coverage when app Swift code shows up outside the folders the Xcode targets compile.
+      - name: Check every iOS Swift file is covered
+        run: |
+          stray=$(git ls-files 'iOS/*.swift' | grep -vE '^iOS/(ProxyBridge/(App|Shared|Tunnel)|tests)/' || true)
+          if [ -n "$stray" ]; then
+            echo "not covered by CodeQL:"; echo "$stray"
+            echo "add the folder to a target in iOS/project.yml"
+            exit 1
+          fi
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@8aad20d150bbac5944a9f9d289da16a4b0d87c1e # v4
+        with:
+          # a separate category from the macOS swift job, otherwise the two uploads replace each other
+          category: "/language:swift/os:ios"
+
+  analyze-android:
+    name: Analyze (java, android)
+    if: github.event_name != 'workflow_dispatch' || github.actor == 'Anof-cyber'   # manual runs: owner only
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      # build-mode none reads the Java sources directly: no SDK or Gradle build, and the tunnel library (fetched C,
+      # third-party) is not in the checkout. A Kotlin file would need a real build, so fail if one appears.
+      - name: Check the Android app is Java only
+        run: |
+          if git ls-files 'Android/*.kt' | grep -q .; then
+            echo "Kotlin found: build-mode none does not analyse it, switch this job to a Gradle build"; exit 1
+          fi
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@8aad20d150bbac5944a9f9d289da16a4b0d87c1e # v4
+        with:
+          languages: java-kotlin
+          build-mode: none
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@8aad20d150bbac5944a9f9d289da16a4b0d87c1e # v4
+        with:
+          category: "/language:java-kotlin"
+
   analyze-linux:
     name: Analyze (c-cpp, linux)
+    if: github.event_name != 'workflow_dispatch' || github.actor == 'Anof-cyber'   # manual runs: owner only
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
