@@ -4,11 +4,14 @@ name: "CodeQL"
 on:
   pull_request:
     branches: [ "master" ]
+  # manual run from the Actions tab (Run workflow, pick the branch, for example master)
+  workflow_dispatch:
 
 jobs:
 
   analyze-windows:
     name: Analyze (c-cpp, windows)
+    if: github.event_name != 'workflow_dispatch' || github.actor == 'Anof-cyber'   # manual runs: owner only
     runs-on: windows-latest
     permissions:
       security-events: write
@@ -89,6 +92,7 @@ jobs:
 
   analyze-macos:
     name: Analyze (swift, macos)
+    if: github.event_name != 'workflow_dispatch' || github.actor == 'Anof-cyber'   # manual runs: owner only
     runs-on: macos-latest
     permissions:
       security-events: write
@@ -150,6 +154,7 @@ jobs:
 
   analyze-ios:
     name: Analyze (swift, ios)
+    if: github.event_name != 'workflow_dispatch' || github.actor == 'Anof-cyber'   # manual runs: owner only
     runs-on: macos-latest
     timeout-minutes: 45
     permissions:
@@ -203,6 +208,7 @@ jobs:
 
   analyze-android:
     name: Analyze (java, android)
+    if: github.event_name != 'workflow_dispatch' || github.actor == 'Anof-cyber'   # manual runs: owner only
     runs-on: ubuntu-latest
     permissions:
       security-events: write
@@ -233,6 +239,7 @@ jobs:
 
   analyze-linux:
     name: Analyze (c-cpp, linux)
+    if: github.event_name != 'workflow_dispatch' || github.actor == 'Anof-cyber'   # manual runs: owner only
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
