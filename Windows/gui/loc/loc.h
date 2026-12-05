@@ -41,7 +41,7 @@ enum {
     S_UPD_DONTASK, S_UPD_LATEST, S_UPD_ERR, S_UPD_DLING, S_UPD_DLFAIL,
     S_L_NAME, S_COL_NAME, S_CHK_SENDDOMAIN,
     S_M_ZOOM_IN, S_M_ZOOM_OUT, S_M_ZOOM_RESET, S_DEFAULT, S_BTN_SETDEFAULT,
-    S_DLG_CHAIN, S_BTN_ADDCHAIN, S_G_CHAIN, S_CHAIN_COUNT, S_ERR_CHAIN, S_CHAIN_NOTEST, S_CHAIN_REMOVE_Q, S_CHAIN_NEEDPROXY,
+    S_DLG_CHAIN, S_BTN_ADDCHAIN, S_G_CHAIN, S_CHAIN_COUNT, S_ERR_CHAIN, S_CHAIN_NOTEST, S_CHAIN_REMOVE_Q, S_CFG_REMOVE_RULES, S_CONTINUE_Q, S_CHAIN_NEEDPROXY,
     S_M_EXIT,
     S_COUNT
 };
@@ -236,7 +236,9 @@ static const wchar_t* const g_strings[S_COUNT][2] = {
     /* S_CHAIN_COUNT      */ { L"%d of %d", L"%d / %d" },
     /* S_ERR_CHAIN        */ { L"A chain needs 2 to 6 proxies.", L"代理链需要 2 到 6 个代理。" },
     /* S_CHAIN_NOTEST     */ { L"A chain cannot be tested. Test its proxies one by one.", L"无法测试代理链，请逐个测试其中的代理。" },
-    /* S_CHAIN_REMOVE_Q   */ { L"This proxy is part of %d chain(s). It is taken out of them, and a chain left with fewer than 2 proxies is deleted. Continue?", L"此代理属于 %d 条代理链。它将从中移除，少于 2 个代理的代理链会被删除。继续吗？" },
+    /* S_CHAIN_REMOVE_Q   */ { L"This proxy is part of %d chain(s). It is taken out of them, and a chain left with fewer than 2 proxies is deleted.", L"此代理属于 %d 条代理链。它将从中移除，少于 2 个代理的代理链会被删除。" },
+    /* S_CFG_REMOVE_RULES */ { L"%d proxy rule(s) use this proxy. After it is deleted, their traffic goes direct, without a proxy.", L"有 %d 条代理规则使用此代理。删除后，它们的流量将直接连接，不经过代理。" },
+    /* S_CONTINUE_Q       */ { L"Continue?", L"继续吗？" },
     /* S_CHAIN_NEEDPROXY  */ { L"Add at least 2 proxies first. A chain is made of them.", L"请先添加至少 2 个代理，代理链由它们组成。" },
     /* S_M_EXIT           */ { L"Exit\tCtrl+Q", L"退出\tCtrl+Q" },
 };

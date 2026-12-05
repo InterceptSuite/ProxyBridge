@@ -69,6 +69,7 @@ try {
     $tcpOnlyUdp = New-Client 'pbe_tcponly' "$env:SystemRoot\System32\nslookup.exe"
     $p2p = Build-C 'udp_client.c' 'pbe_p2p.exe' 'ws2_32.lib'               # one UDP socket, several servers (#182)
     $bigUdp = New-Client 'pbe_bigudp' $p2p
+    $bigDirect = New-Client 'pbe_bigdirect' $p2p                              # no rule: the same query, direct
     # the same file name in two folders (a rule by full path must tell them apart), and a path with a space (quoted in the rule)
     foreach ($d in 'pa', 'pb', 'sp ace') { New-Item -ItemType Directory -Path (Join-Path $bin $d) | Out-Null }
     $pathA = Join-Path $bin 'pa\pbe_path.exe'; $pathB = Join-Path $bin 'pb\pbe_path.exe'; $pathQ = Join-Path $bin 'sp ace\pbe_quoted.exe'
@@ -238,10 +239,14 @@ try {
     # #182: one socket talks to two servers at once; each answer must come back, from its own server's address
     $o = ''; for ($i = 0; $i -lt 2; $i++) { $o = (& $p2p 29 '1.1.1.1' '8.8.8.8' 2>&1 | Out-String); if ($LASTEXITCODE -eq 0) { break }; Start-Sleep -Seconds 2 }
     Check 'UDP: one socket, two servers, both answers come back with their real sender' ($LASTEXITCODE -eq 0) ($o.Trim() -replace '\s+', ' ')
-    # the relay adds a 10-byte header to every datagram it is handed: a full-size (1472-byte) one must still get through
-    $b = Count $logOpen '1.0.0.1:53'
-    $o = (& $bigUdp 1472 '1.0.0.1' 2>&1 | Out-String)
-    Check 'UDP: a full-size 1472-byte datagram is relayed' ($LASTEXITCODE -eq 0 -or (Count $logOpen '1.0.0.1:53') -gt $b) ($o.Trim() -replace '\s+', ' ')
+    # the relay adds a 10-byte header to every datagram it is handed: a full-size (1472-byte) one must still get its answer.
+    # Some networks' DNS servers do not answer a query that big, so it is sent direct first: no direct answer, no verdict.
+    $o = (& $bigDirect 1472 '1.0.0.1' 2>&1 | Out-String)
+    if ($LASTEXITCODE -eq 0) {
+        $b = Count $logOpen '1.0.0.1:53'
+        $o = (& $bigUdp 1472 '1.0.0.1' 2>&1 | Out-String)
+        Check 'UDP: a full-size 1472-byte datagram is relayed and answered' ($LASTEXITCODE -eq 0 -and (Count $logOpen '1.0.0.1:53') -gt $b) ($o.Trim() -replace '\s+', ' ')
+    } else { Skip 'UDP: a full-size 1472-byte datagram is relayed and answered' 'this network does not answer a 1472-byte DNS query even direct' }
 
     Write-Host "`n=== IPv4-only proxy recipe (IPv6 blocked for the program, rest proxied)" -ForegroundColor Cyan
     $b = Count $logOpen '[CONNECT]'

@@ -204,6 +204,11 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmd, int show)
       wchar_t t[128]; CfgSummary(x, t, 128); CHECK(!wcscmp(t, L"A > B > C"));                          /* a chain is shown by the names of its proxies */
       CfgSummary(&g_profile.cfg[0], t, 128); CHECK(!wcscmp(t, L"10.0.0.1:1080"));
       CHECK(ChainsUsing(2) == 2 && ChainsUsing(3) == 1 && ChainsUsing(4) == 0);
+      /* the delete prompt counts the proxy rules that go direct: on the proxy, or on a chain left with < 2 proxies */
+      { const UINT32 use[] = { 3, 5, 4, 0, 2, 1 };                                                   /* C, Y, X, Default, (Direct), A */
+        for (int i = 0; i < 6; i++) { PBRule* r = &g_profile.rule[g_profile.ruleCount++]; r->cfgStoredId = use[i]; lstrcpynW(r->action, i == 4 ? L"DIRECT" : L"PROXY", 16); }
+        CHECK(RulesGoingDirect(2) == 1 && RulesGoingDirect(1) == 2 && RulesGoingDirect(3) == 1 && RulesGoingDirect(5) == 1 && RulesGoingDirect(4) == 1);
+        g_profile.ruleCount = 0; }
       /* taking B out: X keeps A and C (and is sent to the engine), Y is left with one proxy and is deleted */
       g_delProxy = 0; g_editProxy = 0; g_editHost[0] = 0;
       DropFromChains(2);

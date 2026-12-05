@@ -412,6 +412,28 @@ static int ChainsUsing(UINT32 id)
     }
     return n;
 }
+// Proxy rules that go direct once this proxy is deleted: they use it, or a chain deleted with it (fewer than 2 proxies
+// left), or they are on "Default" and it is the last server.
+static int RulesGoingDirect(UINT32 id)
+{
+    int n = 0;
+    for (int i = 0; i < g_profile.ruleCount; i++)
+    {
+        const PBRule* r = &g_profile.rule[i];
+        if (_wcsicmp(r->action, L"PROXY")) continue;
+        if (r->cfgStoredId == 0) { n += g_profile.cfgCount == 1; continue; }
+        for (int j = 0; j < g_profile.cfgCount; j++)
+        {
+            const PBConfig* c = &g_profile.cfg[j];
+            if (c->storedId != r->cfgStoredId) continue;
+            int left = 0;
+            if (PB_IS_CHAIN(c)) for (int k = 0; k < c->chainN; k++) left += c->chain[k] != id;
+            n += c->storedId == id || (PB_IS_CHAIN(c) && left < 2);
+            break;
+        }
+    }
+    return n;
+}
 static void DropFromChains(UINT32 id)
 {
     for (int j = g_profile.cfgCount - 1; j >= 0; j--)   // backwards: a deleted chain shifts only the entries after it
@@ -530,10 +552,13 @@ INT_PTR CALLBACK ServersDlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
             int sel = ListView_GetNextItem(lv, -1, LVNI_SELECTED);
             if (sel < 0 || sel >= g_profile.cfgCount) return TRUE;
             UINT32 gone = g_profile.cfg[sel].storedId;
-            int inChains = PB_IS_CHAIN(&g_profile.cfg[sel]) ? 0 : ChainsUsing(gone);
-            if (inChains)
+            int inChains = PB_IS_CHAIN(&g_profile.cfg[sel]) ? 0 : ChainsUsing(gone), direct = RulesGoingDirect(gone);
+            if (inChains || direct)
             {
-                wchar_t q[300]; _snwprintf_s(q, 300, _TRUNCATE, T(S_CHAIN_REMOVE_Q), inChains);
+                wchar_t a[300] = L"", b[300] = L"", q[700];
+                if (direct)   _snwprintf_s(a, 300, _TRUNCATE, T(S_CFG_REMOVE_RULES), direct);
+                if (inChains) _snwprintf_s(b, 300, _TRUNCATE, T(S_CHAIN_REMOVE_Q), inChains);
+                _snwprintf_s(q, 700, _TRUNCATE, L"%s%s%s%s%s", a, direct ? L"\n\n" : L"", b, inChains ? L"\n\n" : L"", T(S_CONTINUE_Q));
                 if (MessageBoxW(dlg, q, APP_TITLE, MB_YESNO | MB_ICONQUESTION) != IDYES) return TRUE;
             }
             g_api.DeleteProxyConfig(g_profile.cfg[sel].nativeId);
