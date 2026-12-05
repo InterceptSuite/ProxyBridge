@@ -29,20 +29,18 @@ BOOL any_socks5_config(void)
     return FALSE;
 }
 
-// TRUE if any enabled PROXY rule routes traffic through this proxy config. Used to skip
-// proactively establishing UDP ASSOCIATE for configs that no rule uses - otherwise the
-// relay wastes time (and can stall on a dead/unreachable host) connecting to proxies that
-// will never carry traffic. A rule with proxy_config_id 0 means "first available", which
-// could resolve to any config, so its presence marks all configs as potentially used.
-BOOL is_proxy_config_referenced(UINT32 config_id)
+// TRUE if an enabled PROXY rule that carries UDP uses this proxy config: the UDP relay keeps
+// associations ready only for those, so unused or dead proxies cost nothing.
+BOOL is_proxy_config_used_for_udp(UINT32 config_id)
 {
     BOOL referenced = FALSE;
     AcquireSRWLockShared(&g_rules_lock);
     for (PROCESS_RULE *r = rules_list; r != NULL; r = r->next)
     {
-        if (!r->enabled || r->action != RULE_ACTION_PROXY)
+        if (!r->enabled || r->action != RULE_ACTION_PROXY || r->protocol == RULE_PROTOCOL_TCP)
             continue;
-        if (r->proxy_config_id == config_id || r->proxy_config_id == 0)
+        PROXY_CONFIG *c = find_proxy_config(r->proxy_config_id);   // id 0 is the first config
+        if (c != NULL && c->config_id == config_id)
         {
             referenced = TRUE;
             break;
@@ -183,7 +181,6 @@ PROXYBRIDGE_API UINT32 ProxyBridge_AddProxyConfig(ProxyType type, const char* pr
     if (chain)
     {
         chain_apply(cfg, hop_ids, hop_n);
-        cfg->udp_tcp_ctrl = cfg->udp_send_sock = INVALID_SOCKET;
         g_proxy_config_count++;
         log_message("Added proxy chain ID %u: %d proxies", cfg->config_id, hop_n);
         return cfg->config_id;
@@ -195,9 +192,6 @@ PROXYBRIDGE_API UINT32 ProxyBridge_AddProxyConfig(ProxyType type, const char* pr
     cfg->resolved_ip = resolve_hostname(proxy_ip);
     if (username != NULL) strncpy_s(cfg->username, sizeof(cfg->username), username, _TRUNCATE);
     if (password != NULL) strncpy_s(cfg->password, sizeof(cfg->password), password, _TRUNCATE);
-    cfg->udp_tcp_ctrl  = INVALID_SOCKET;
-    cfg->udp_send_sock = INVALID_SOCKET;
-    cfg->udp_connected = FALSE;
 
     g_proxy_config_count++;
     log_message("Added proxy config ID %u: %s:%u (type %d)", cfg->config_id, cfg->host, cfg->port, cfg->type);
@@ -224,10 +218,7 @@ PROXYBRIDGE_API BOOL ProxyBridge_EditProxyConfig(UINT32 config_id, ProxyType typ
         PROXY_CONFIG *cfg = &g_proxy_configs[i];
         if (cfg->config_id == config_id)
         {
-            // Close any open UDP state before changing config
-            if (cfg->udp_tcp_ctrl != INVALID_SOCKET)  { closesocket(cfg->udp_tcp_ctrl);  cfg->udp_tcp_ctrl  = INVALID_SOCKET; }
-            if (cfg->udp_send_sock != INVALID_SOCKET) { closesocket(cfg->udp_send_sock); cfg->udp_send_sock = INVALID_SOCKET; }
-            cfg->udp_connected = FALSE;
+            cfg->gen++;   // the UDP relay closes associations made with the old settings
 
             if (chain)
             {
@@ -261,9 +252,6 @@ PROXYBRIDGE_API BOOL ProxyBridge_DeleteProxyConfig(UINT32 config_id)
         PROXY_CONFIG *cfg = &g_proxy_configs[i];
         if (cfg->config_id == config_id)
         {
-            if (cfg->udp_tcp_ctrl != INVALID_SOCKET)  { closesocket(cfg->udp_tcp_ctrl);  }
-            if (cfg->udp_send_sock != INVALID_SOCKET) { closesocket(cfg->udp_send_sock); }
-
             // Shift remaining entries down
             int remaining = g_proxy_config_count - i - 1;
             if (remaining > 0)

@@ -1,40 +1,6 @@
 #include "pb_internal.h"
 
-// Connection tracking: forward table, reverse index, logged connections.
-
-// Reverse-index helpers. Keyed by the ORIGINAL destination (what the app connected to) -
-// an inbound relay reply carries that as its source. All callers hold `lock` exclusively.
-UINT32 rev_hash_v4(UINT32 dest_ip, UINT16 dest_port)
-{
-    UINT32 h = dest_ip * 2654435761u ^ ((UINT32)dest_port * 40503u);
-    return h % CONNECTION_HASH_SIZE;
-}
-
-UINT32 rev_hash_v6(const UINT8 dest_ip6[16], UINT16 dest_port)
-{
-    UINT32 h = (UINT32)dest_port * 40503u;
-    for (int i = 0; i < 16; i++) h = h * 31u + dest_ip6[i];
-    return h % CONNECTION_HASH_SIZE;
-}
-
-void rev_insert(CONNECTION_INFO *c)
-{
-    UINT32 b = c->is_ipv6 ? rev_hash_v6(c->orig_dest_ip6, c->orig_dest_port)
-                          : rev_hash_v4(c->orig_dest_ip, c->orig_dest_port);
-    c->rev_bucket = b;
-    c->rev_next = connection_rev_table[b];
-    connection_rev_table[b] = c;
-    c->in_rev = TRUE;
-}
-
-void rev_unlink(CONNECTION_INFO *c)
-{
-    if (!c->in_rev) return;
-    CONNECTION_INFO **pp = &connection_rev_table[c->rev_bucket];
-    while (*pp) { if (*pp == c) { *pp = c->rev_next; break; } pp = &(*pp)->rev_next; }
-    c->in_rev = FALSE;
-    c->rev_next = NULL;
-}
+// Connection tracking: the connection table and logged connections.
 
 void add_connection(UINT16 src_port, BOOL is_udp, UINT32 src_ip, UINT32 dest_ip, UINT16 dest_port, UINT32 proxy_config_id, DWORD pid, UINT32 rule_id)
 {
@@ -47,7 +13,6 @@ void add_connection(UINT16 src_port, BOOL is_udp, UINT32 src_ip, UINT32 dest_ip,
     // IPv6 flow - may legitimately share a numeric local port at the same time.
     while (existing != NULL) {
         if (existing->src_port == src_port && existing->is_udp == is_udp && !existing->is_ipv6) {
-            rev_unlink(existing);   // dest may change (port reuse) - re-key the reverse index
             existing->is_ipv6 = FALSE;
             existing->pid = pid;
             existing->rule_id = rule_id;
@@ -58,7 +23,6 @@ void add_connection(UINT16 src_port, BOOL is_udp, UINT32 src_ip, UINT32 dest_ip,
             existing->is_tracked = TRUE;
             existing->fin_flags = 0;
             existing->last_activity = GetTickCount64();
-            rev_insert(existing);
             ReleaseSRWLockExclusive(&lock);
             return;
         }
@@ -85,7 +49,6 @@ void add_connection(UINT16 src_port, BOOL is_udp, UINT32 src_ip, UINT32 dest_ip,
 
     conn->next = connection_hash_table[hash];
     connection_hash_table[hash] = conn;
-    rev_insert(conn);
     ReleaseSRWLockExclusive(&lock);
 }
 
@@ -98,7 +61,6 @@ void add_connection_v6(UINT16 src_port, BOOL is_udp, const UINT8 src_ip6[16], co
 
     while (existing != NULL) {
         if (existing->src_port == src_port && existing->is_udp == is_udp && existing->is_ipv6) {
-            rev_unlink(existing);   // dest may change (port reuse) - re-key the reverse index
             existing->is_ipv6 = TRUE;
             existing->pid = pid;
             existing->rule_id = rule_id;
@@ -109,7 +71,6 @@ void add_connection_v6(UINT16 src_port, BOOL is_udp, const UINT8 src_ip6[16], co
             existing->is_tracked = TRUE;
             existing->fin_flags = 0;
             existing->last_activity = GetTickCount64();
-            rev_insert(existing);
             ReleaseSRWLockExclusive(&lock);
             return;
         }
@@ -137,7 +98,6 @@ void add_connection_v6(UINT16 src_port, BOOL is_udp, const UINT8 src_ip6[16], co
     conn->last_activity = GetTickCount64();
     conn->next = connection_hash_table[hash];
     connection_hash_table[hash] = conn;
-    rev_insert(conn);
     ReleaseSRWLockExclusive(&lock);
 }
 
@@ -170,28 +130,22 @@ BOOL get_connection_full_v6_x(UINT16 src_port, BOOL is_udp, UINT8 dest_ip6[16], 
     return found;
 }
 
-// Reverse lookup for IPv6 UDP relay responses: find src addr+port by orig dest ip6+port
-BOOL find_v6_udp_sender(const UINT8 orig_dest_ip6[16], UINT16 orig_dest_port, UINT8 src_ip6[16], UINT16 *src_port, UINT32 acct_down)
+BOOL udp_flow_get(UINT16 port, BOOL is_ipv6, UINT32 up, UINT32 down, UINT32 *proxy_config_id, DWORD *pid, UINT8 app_ip[16])
 {
     BOOL found = FALSE;
-    ULONGLONG best = 0;
-    CONNECTION_INFO *winner = NULL;
     AcquireSRWLockShared(&lock);
-    // O(1): only the reverse bucket for this (dest ip6, dest port).
-    for (CONNECTION_INFO *conn = connection_rev_table[rev_hash_v6(orig_dest_ip6, orig_dest_port)];
-         conn != NULL; conn = conn->rev_next) {
-        if (conn->is_udp && conn->is_ipv6 && conn->orig_dest_port == orig_dest_port &&
-            memcmp(conn->orig_dest_ip6, orig_dest_ip6, 16) == 0) {
-            if (!found || conn->last_activity > best) {
-                memcpy(src_ip6, conn->src_ip6, 16);
-                *src_port = conn->src_port;
-                best = conn->last_activity;
-                found = TRUE;
-                winner = conn;
-            }
-        }
+    for (CONNECTION_INFO *c = connection_hash_table[port % CONNECTION_HASH_SIZE]; c != NULL; c = c->next)
+    {
+        if (c->src_port != port || !c->is_udp || !c->is_ipv6 != !is_ipv6) continue;
+        if (proxy_config_id != NULL) *proxy_config_id = c->proxy_config_id;
+        if (pid != NULL) *pid = c->pid;
+        if (app_ip != NULL) { if (is_ipv6) memcpy(app_ip, c->src_ip6, 16); else memcpy(app_ip, &c->src_ip, 4); }
+        if (up) InterlockedExchangeAdd64(&c->up_bytes, (LONG64)up);
+        if (down) InterlockedExchangeAdd64(&c->down_bytes, (LONG64)down);
+        InterlockedExchange64((LONGLONG volatile*)&c->last_activity, (LONGLONG)GetTickCount64());
+        found = TRUE;
+        break;
     }
-    if (winner != NULL && acct_down) InterlockedExchangeAdd64(&winner->down_bytes, (LONG64)acct_down);
     ReleaseSRWLockShared(&lock);
     return found;
 }
@@ -223,17 +177,14 @@ BOOL udp_flow_validate(UINT16 src_port, BOOL is_ipv6, UINT32 dest_ip, const UINT
     if (c->last_activity < now && now - c->last_activity > UDP_REEVAL_IDLE_MS)
     {
         *pp = c->next;
-        rev_unlink(c);
         free(c);
         valid = FALSE;
     }
     else
     {
-        rev_unlink(c);                       // dest changes: re-key the reverse index
         c->orig_dest_port = dest_port;
         if (is_ipv6) memcpy(c->orig_dest_ip6, dest_ip6, 16); else c->orig_dest_ip = dest_ip;
         c->last_activity = now;
-        rev_insert(c);
         valid = TRUE;
     }
     ReleaseSRWLockExclusive(&lock);
@@ -391,7 +342,6 @@ void remove_connection(UINT16 src_port, BOOL is_udp, BOOL is_ipv6)
         {
             CONNECTION_INFO *to_free = *conn_ptr;
             *conn_ptr = (*conn_ptr)->next;
-            rev_unlink(to_free);
             free(to_free);
             break;
         }
@@ -413,7 +363,6 @@ void connection_fin(UINT16 src_port, BOOL is_ipv6, UINT8 bit)
         if (c->fin_flags == 3)
         {
             *pp = c->next;
-            rev_unlink(c);
             free(c);
         }
     }
@@ -470,7 +419,6 @@ void cleanup_stale_connections(void)
             {
                 CONNECTION_INFO *to_free = *conn_ptr;
                 *conn_ptr = (*conn_ptr)->next;
-                rev_unlink(to_free);              // must run under the exclusive lock
                 ReleaseSRWLockExclusive(&lock);
                 free(to_free);
                 AcquireSRWLockExclusive(&lock);

@@ -60,21 +60,7 @@ $driver = $null; $gui = $null; $uninstalled = $false
 
 # ---- the helper that talks to the service like the app does (built from the app's own client code)
 Write-Host "`n=== building the service test client" -ForegroundColor Cyan
-$vcvars = $null
-$vsWhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-if (Test-Path $vsWhere) {
-    $vsPath = & $vsWhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-    if ($vsPath) { $c = Join-Path $vsPath 'VC\Auxiliary\Build\vcvarsall.bat'; if (Test-Path $c) { $vcvars = $c } }
-}
-$svcClient = Join-Path $bin 'svc_client.exe'
-$bat = Join-Path $Out 'build_client.bat'
-$lines = @('@echo off'); if ($vcvars) { $lines += "call `"$vcvars`" x64 >nul" }
-$lines += "cd /d `"$PSScriptRoot`""
-$lines += "cl /nologo /W3 /wd4996 /D_CRT_SECURE_NO_WARNINGS svc_client.c /Fo:`"$bin\\`" /Fe:`"$svcClient`" /link user32.lib advapi32.lib"
-Set-Content -Path $bat -Value $lines -Encoding ASCII
-$buildLog = & cmd /c "`"$bat`" 2>&1"
-if (-not (Test-Path $svcClient)) { Write-Host ($buildLog -join "`n"); Write-Host "svc_client.exe did not build" -ForegroundColor Red; exit 2 }
-Write-Host "svc_client.exe built"
+$svcClient = Build-C 'svc_client.c' 'svc_client.exe' 'user32.lib advapi32.lib'
 
 # ---- a small driver for the helper: send a line, read the answer; events are kept on the side
 Add-Type -TypeDefinition @'

@@ -67,6 +67,8 @@ try {
     foreach ($n in $names) { New-Client "pbe_$n" | Out-Null }
     $udpClient = New-Client 'pbe_udp' "$env:SystemRoot\System32\nslookup.exe"
     $tcpOnlyUdp = New-Client 'pbe_tcponly' "$env:SystemRoot\System32\nslookup.exe"
+    $p2p = Build-C 'udp_client.c' 'pbe_p2p.exe' 'ws2_32.lib'               # one UDP socket, several servers (#182)
+    $bigUdp = New-Client 'pbe_bigudp' $p2p
     # the same file name in two folders (a rule by full path must tell them apart), and a path with a space (quoted in the rule)
     foreach ($d in 'pa', 'pb', 'sp ace') { New-Item -ItemType Directory -Path (Join-Path $bin $d) | Out-Null }
     $pathA = Join-Path $bin 'pa\pbe_path.exe'; $pathB = Join-Path $bin 'pb\pbe_path.exe'; $pathQ = Join-Path $bin 'sp ace\pbe_quoted.exe'
@@ -109,6 +111,8 @@ try {
         (Rule 'pbe_cidr2.exe'   '203.0.113.0/24' '*' '*' 'TCP' 'PROXY' 1),
         (Rule 'pbe_dl.exe'      '*' '*' '*' 'TCP'  'PROXY'  1),
         (Rule 'pbe_udp.exe'     '*' '*' '53' 'UDP' 'PROXY'  1),
+        (Rule 'pbe_p2p.exe'     '*' '*' '53' 'UDP' 'PROXY'  1),
+        (Rule 'pbe_bigudp.exe'  '*' '*' '53' 'UDP' 'PROXY'  1),
         # the "IPv4-only proxy" recipe: IPv6 is blocked for this program, everything else goes through the proxy
         (Rule 'pbe_dual.exe'    '::/0' '*' '*' 'BOTH' 'BLOCK' 0),
         (Rule 'pbe_dual.exe'    '*' '*' '*' 'BOTH' 'PROXY' 1),
@@ -230,6 +234,14 @@ try {
     }
     Check 'UDP: a DNS answer comes back' ($o -match $dnsAnswer) ($o.Trim() -replace '\s+', ' ')
     Check 'UDP: the proxy relayed the datagrams' ((Count $logOpen '1.1.1.1:53') -gt $b) 'Nexus never saw a datagram for 1.1.1.1:53'
+
+    # #182: one socket talks to two servers at once; each answer must come back, from its own server's address
+    $o = ''; for ($i = 0; $i -lt 2; $i++) { $o = (& $p2p 29 '1.1.1.1' '8.8.8.8' 2>&1 | Out-String); if ($LASTEXITCODE -eq 0) { break }; Start-Sleep -Seconds 2 }
+    Check 'UDP: one socket, two servers, both answers come back with their real sender' ($LASTEXITCODE -eq 0) ($o.Trim() -replace '\s+', ' ')
+    # the relay adds a 10-byte header to every datagram it is handed: a full-size (1472-byte) one must still get through
+    $b = Count $logOpen '1.0.0.1:53'
+    $o = (& $bigUdp 1472 '1.0.0.1' 2>&1 | Out-String)
+    Check 'UDP: a full-size 1472-byte datagram is relayed' ($LASTEXITCODE -eq 0 -or (Count $logOpen '1.0.0.1:53') -gt $b) ($o.Trim() -replace '\s+', ' ')
 
     Write-Host "`n=== IPv4-only proxy recipe (IPv6 blocked for the program, rest proxied)" -ForegroundColor Cyan
     $b = Count $logOpen '[CONNECT]'

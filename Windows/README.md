@@ -410,6 +410,14 @@ Commands:
   - Many UDP applications use HTTP/3 and DTLS protocols - ensure your proxy handles these
   - **Testing**: Try [Nexus Proxy](https://github.com/InterceptSuite/nexus-proxy) to test ProxyBridge UDP/HTTP3/DTLS support
 
+  **Games, voice and P2P (NAT type)**: each proxied UDP socket gets its own UDP ASSOCIATE, so the proxy gives it its own
+  public port. One socket can talk to any number of peers, every reply arrives with its real sender address, and a peer
+  the program never contacted can reach it if the proxy allows that. The NAT type a program sees is therefore the
+  proxy's own: "open" (full cone) needs a SOCKS5 server that forwards datagrams from any address to the association,
+  such as Xray, sing-box or hev-socks5-server. Every active UDP socket holds one TCP connection to the proxy; up to 512
+  have their own association, more share one per proxy (they then only get replies from the address they sent to last).
+  The first datagram is never held back: ProxyBridge keeps one association per proxy ready in advance.
+
 - **Multiple Proxy Configurations**: Up to 32 proxy server configurations can be active simultaneously. Rules can each be assigned to a specific proxy config. If the assigned config is gone, the rule goes direct (it never switches to another proxy). This allows routing different apps through different proxies without any application-side configuration.
 
 ## How It Works
