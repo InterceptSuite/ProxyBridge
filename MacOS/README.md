@@ -242,7 +242,7 @@ Access proxy rules from **Menu Bar → Proxy → Proxy Rules**.
   <em>Proxy Rules Window</em>
 </p>
 
-Rules determine how network traffic is handled. Multiple rules can be created, and they are evaluated in order until a match is found.
+Rules determine how network traffic is handled. Multiple rules can be created, and they are evaluated in order until a match is found. Use the up and down arrows on a rule's row to change its place in the list.
 
 #### Rule Components
 
