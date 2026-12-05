@@ -65,6 +65,25 @@ function Skip([string]$name, [string]$why) {
 }
 
 # a test client: a copy of a real program under a name of our own, so a rule can match it alone
+# Builds a helper from tests\e2e\<src> into $bin with the Visual Studio C compiler; stops the test if it does not build.
+function Build-C([string]$src, [string]$exeName, [string]$libs) {
+    $vcvars = $null
+    $vsWhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    if (Test-Path $vsWhere) {
+        $vsPath = & $vsWhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+        if ($vsPath) { $c = Join-Path $vsPath 'VC\Auxiliary\Build\vcvarsall.bat'; if (Test-Path $c) { $vcvars = $c } }
+    }
+    $exe = Join-Path $bin $exeName
+    $bat = Join-Path $Out "build_$exeName.bat"
+    $lines = @('@echo off'); if ($vcvars) { $lines += "call `"$vcvars`" x64 >nul" }
+    $lines += "cd /d `"$PSScriptRoot`""
+    $lines += "cl /nologo /W3 /wd4996 /D_CRT_SECURE_NO_WARNINGS $src /Fo:`"$bin\\`" /Fe:`"$exe`" /link $libs"
+    Set-Content -Path $bat -Value $lines -Encoding ASCII
+    $log = & cmd /c "`"$bat`" 2>&1"
+    if (-not (Test-Path $exe)) { Write-Host ($log -join "`n"); Write-Host "$exeName did not build" -ForegroundColor Red; exit 2 }
+    Write-Host "$exeName built"
+    return $exe
+}
 function New-Client([string]$name, [string]$source = "$env:SystemRoot\System32\curl.exe") {
     $p = Join-Path $bin "$name.exe"; Copy-Item $source $p; return $p
 }

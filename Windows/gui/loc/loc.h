@@ -40,7 +40,9 @@ enum {
     S_M_UPDATE, S_UPD_TITLE, S_UPD_AVAIL, S_UPD_NOTES, S_UPD_NOW, S_UPD_LATER,
     S_UPD_DONTASK, S_UPD_LATEST, S_UPD_ERR, S_UPD_DLING, S_UPD_DLFAIL,
     S_L_NAME, S_COL_NAME, S_CHK_SENDDOMAIN,
-    S_M_ZOOM_IN, S_M_ZOOM_OUT, S_M_ZOOM_RESET,
+    S_M_ZOOM_IN, S_M_ZOOM_OUT, S_M_ZOOM_RESET, S_DEFAULT, S_BTN_SETDEFAULT,
+    S_DLG_CHAIN, S_BTN_ADDCHAIN, S_G_CHAIN, S_CHAIN_COUNT, S_ERR_CHAIN, S_CHAIN_NOTEST, S_CHAIN_REMOVE_Q, S_CFG_REMOVE_RULES, S_CONTINUE_Q, S_CHAIN_NEEDPROXY,
+    S_M_EXIT,
     S_COUNT
 };
 
@@ -176,9 +178,9 @@ static const wchar_t* const g_strings[S_COUNT][2] = {
     /* S_EX_HOSTS           */ { L"Example: 192.168.1.*; 10.0.0.0/8; 10.1.0.0-10.5.255.255; ::1; 2001:db8::/32; github.com; *.github.com (domain names need unencrypted DNS). One entry per line is fine; separate entries with ;",
                                  L"示例: 192.168.1.*; 10.0.0.0/8; 10.1.0.0-10.5.255.255; ::1; 2001:db8::/32; github.com; *.github.com (域名需要未加密的 DNS)。可以每行一个条目,条目之间用 ; 分隔" },
     /* S_EX_PORTS           */ { L"Example: 80; 8000-9000; 3128", L"示例: 80; 8000-9000; 3128" },
-    /* S_UDP_NOTE           */ { L"\x26A0 UDP only works with SOCKS5 proxy. Not all SOCKS5 proxies support UDP by default. "
+    /* S_UDP_NOTE           */ { L"\x26A0 UDP only works with SOCKS5 proxy (HTTP proxies and chains carry no UDP, it goes direct). Not all SOCKS5 proxies support UDP by default. "
                                  L"SOCKS5 UDP support does not guarantee QUIC or HTTP/3 support, verify your proxy supports these protocols separately.",
-                                 L"\x26A0 UDP 仅支持 SOCKS5 代理。并非所有 SOCKS5 代理默认支持 UDP。SOCKS5 UDP 支持并不保证支持 QUIC 或 HTTP/3 -- 请单独确认您的代理是否支持这些协议。" },
+                                 L"\x26A0 UDP 仅支持 SOCKS5 代理（HTTP 代理和代理链不支持 UDP，将直连）。并非所有 SOCKS5 代理默认支持 UDP。SOCKS5 UDP 支持并不保证支持 QUIC 或 HTTP/3 -- 请单独确认您的代理是否支持这些协议。" },
     /* S_EX_LOCALHOST       */ { L"Off: this rule's connections to localhost (127.0.0.1, ::1) stay direct. On: they go through the proxy too (e.g. to intercept local traffic).",
                                  L"关闭: 此规则匹配的本地主机连接(127.0.0.1、::1)直连。开启: 同样通过代理(例如拦截本地流量)。" },
     /* S_M_AUTOCLEAR        */ { L"Auto Clear Logs", L"自动清除日志" },
@@ -226,6 +228,19 @@ static const wchar_t* const g_strings[S_COUNT][2] = {
     /* S_M_ZOOM_IN         */ { L"Increase Text Size	Ctrl++", L"放大文字	Ctrl++" },
     /* S_M_ZOOM_OUT        */ { L"Decrease Text Size	Ctrl+-", L"缩小文字	Ctrl+-" },
     /* S_M_ZOOM_RESET      */ { L"Reset Text Size	Ctrl+0", L"重置文字大小	Ctrl+0" },
+    /* S_DEFAULT         */ { L"Default", L"默认" },
+    /* S_BTN_SETDEFAULT   */ { L"Set Default", L"设为默认" },
+    /* S_DLG_CHAIN        */ { L"Proxy Chain", L"代理链" },
+    /* S_BTN_ADDCHAIN     */ { L"Add Chain...", L"添加代理链..." },
+    /* S_G_CHAIN          */ { L"Proxies, in the order the traffic goes", L"代理，按流量经过的顺序" },
+    /* S_CHAIN_COUNT      */ { L"%d of %d", L"%d / %d" },
+    /* S_ERR_CHAIN        */ { L"A chain needs 2 to 6 proxies.", L"代理链需要 2 到 6 个代理。" },
+    /* S_CHAIN_NOTEST     */ { L"A chain cannot be tested. Test its proxies one by one.", L"无法测试代理链，请逐个测试其中的代理。" },
+    /* S_CHAIN_REMOVE_Q   */ { L"This proxy is part of %d chain(s). It is taken out of them, and a chain left with fewer than 2 proxies is deleted.", L"此代理属于 %d 条代理链。它将从中移除，少于 2 个代理的代理链会被删除。" },
+    /* S_CFG_REMOVE_RULES */ { L"%d proxy rule(s) use this proxy. After it is deleted, their traffic goes direct, without a proxy.", L"有 %d 条代理规则使用此代理。删除后，它们的流量将直接连接，不经过代理。" },
+    /* S_CONTINUE_Q       */ { L"Continue?", L"继续吗？" },
+    /* S_CHAIN_NEEDPROXY  */ { L"Add at least 2 proxies first. A chain is made of them.", L"请先添加至少 2 个代理，代理链由它们组成。" },
+    /* S_M_EXIT           */ { L"Exit\tCtrl+Q", L"退出\tCtrl+Q" },
 };
 
 static const wchar_t* T(int id) { return g_strings[id][g_lang ? 1 : 0]; }

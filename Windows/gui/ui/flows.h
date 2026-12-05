@@ -168,7 +168,8 @@ static void FlowRuleProxy(UINT32 ruleId, UINT32 proxyId, wchar_t* out, int cch)
     const PBConfig* c = NULL;
     for (int i = 0; i < g_profile.cfgCount && !c; i++)
         if (g_profile.cfg[i].nativeId == proxyId || (proxyId == 0 && i == 0)) c = &g_profile.cfg[i];
-    if (c) _snwprintf_s(prox, ARRAYSIZE(prox), _TRUNCATE, L"%s (%s %s:%s)", c->name[0] ? c->name : c->host, c->type, c->host, c->port);
+    wchar_t where[300]; if (c) CfgSummary(c, where, 300);
+    if (c) _snwprintf_s(prox, ARRAYSIZE(prox), _TRUNCATE, L"%s (%s %s)", c->name[0] ? c->name : c->host, c->type, where);
     else   _snwprintf_s(prox, ARRAYSIZE(prox), _TRUNCATE, L"#%lu", (unsigned long)proxyId);
     if (rule[0]) _snwprintf_s(out, cch, _TRUNCATE, L"%s : %s", rule, prox);
     else         lstrcpynW(out, prox, cch);

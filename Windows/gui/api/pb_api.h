@@ -9,7 +9,7 @@
 #include <windows.h>
 
 // enums (must match ProxyBridge.h)
-typedef enum { PB_PROXY_HTTP = 0, PB_PROXY_SOCKS5 = 1 } PBProxyType;
+typedef enum { PB_PROXY_HTTP = 0, PB_PROXY_SOCKS5 = 1, PB_PROXY_CHAIN = 2 } PBProxyType;   // chain: the host is the hop engine ids, "3,1,2"
 typedef enum { PB_ACTION_PROXY = 0, PB_ACTION_DIRECT = 1, PB_ACTION_BLOCK = 2 } PBRuleAction;
 typedef enum { PB_PROTO_TCP = 0, PB_PROTO_UDP = 1, PB_PROTO_BOTH = 2 } PBRuleProtocol;
 

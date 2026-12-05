@@ -116,5 +116,56 @@ int main(void)
       CHECK(ProxyBridge_AddProxyConfig(PROXY_TYPE_HTTP, "127.0.0.1", 3000, NULL, NULL, FALSE) != 0);   /* room again after deleting */
     }
 
+    /* a proxy or chain that is gone: its rules go direct, never through another proxy. id 0 still means "the first proxy" */
+    { UINT32 only = ProxyBridge_AddProxyConfig(PROXY_TYPE_SOCKS5, "127.0.0.1", 4100, NULL, NULL, TRUE);
+      UINT32 gone = ProxyBridge_AddRule("gone.exe",  "*", "*", "*", RULE_PROTOCOL_TCP, RULE_ACTION_PROXY, 987654, FALSE);
+      UINT32 first = ProxyBridge_AddRule("first.exe", "*", "*", "*", RULE_PROTOCOL_TCP, RULE_ACTION_PROXY, 0, FALSE);
+      CHECK(only && gone && first);
+      CHECK(find_proxy_config(987654) == NULL && find_proxy_config(0) != NULL);                       /* no silent switch to another proxy */
+      CHECK(usable_action(RULE_ACTION_PROXY, 987654, FALSE) == RULE_ACTION_DIRECT);
+      CHECK(usable_action(RULE_ACTION_PROXY, 0, FALSE) == RULE_ACTION_PROXY && usable_action(RULE_ACTION_PROXY, only, FALSE) == RULE_ACTION_PROXY);
+      CHECK(usable_action(RULE_ACTION_BLOCK, 987654, FALSE) == RULE_ACTION_BLOCK);                   /* only PROXY verdicts are touched */
+      ProxyBridge_DeleteRule(gone); ProxyBridge_DeleteRule(first); ProxyBridge_DeleteProxyConfig(only);
+    }
+
+    /* proxy chains (issue #202): 2 to 6 existing plain proxies, listed by id, in order */
+    { UINT32 h1 = ProxyBridge_AddProxyConfig(PROXY_TYPE_SOCKS5, "127.0.0.1", 4001, NULL, NULL, TRUE);
+      UINT32 h2 = ProxyBridge_AddProxyConfig(PROXY_TYPE_HTTP,   "127.0.0.1", 4002, NULL, NULL, FALSE);
+      char list[64], more[160];
+      snprintf(list, sizeof list, "%u,%u", h2, h1);
+      UINT32 ch = ProxyBridge_AddProxyConfig(PROXY_TYPE_CHAIN, list, 0, NULL, NULL, FALSE);   /* the port is ignored */
+      CHECK(h1 && h2 && ch);
+      PROXY_CONFIG* hops[MAX_CHAIN_HOPS];
+      CHECK(proxy_route(find_proxy_config(ch), hops) == 2 && hops[0]->config_id == h2 && hops[1]->config_id == h1);   /* the order is kept */
+      char d[300]; proxy_describe(find_proxy_config(ch), d, sizeof d);
+      CHECK(strncmp(d, "CHAIN 127.0.0.1:4002 > 127.0.0.1:4001", 38) == 0);
+      /* what a chain cannot be */
+      snprintf(more, sizeof more, "%u", h1);                       CHECK(ProxyBridge_AddProxyConfig(PROXY_TYPE_CHAIN, more, 0, NULL, NULL, FALSE) == 0);   /* one proxy      */
+      snprintf(more, sizeof more, "%u,99999", h1);                 CHECK(ProxyBridge_AddProxyConfig(PROXY_TYPE_CHAIN, more, 0, NULL, NULL, FALSE) == 0);   /* unknown proxy  */
+      snprintf(more, sizeof more, "%u,%u", h1, ch);                CHECK(ProxyBridge_AddProxyConfig(PROXY_TYPE_CHAIN, more, 0, NULL, NULL, FALSE) == 0);   /* a chain inside */
+      snprintf(more, sizeof more, "%u,,%u", h1, h2);               CHECK(ProxyBridge_AddProxyConfig(PROXY_TYPE_CHAIN, more, 0, NULL, NULL, FALSE) == 0);   /* empty entry    */
+      snprintf(more, sizeof more, "%u,%u,", h1, h2);               CHECK(ProxyBridge_AddProxyConfig(PROXY_TYPE_CHAIN, more, 0, NULL, NULL, FALSE) == 0);   /* trailing comma */
+      snprintf(more, sizeof more, "%u,%u,%u,%u,%u,%u,%u", h1, h2, h1, h2, h1, h2, h1);
+      CHECK(ProxyBridge_AddProxyConfig(PROXY_TYPE_CHAIN, more, 0, NULL, NULL, FALSE) == 0);                                                                  /* seven proxies  */
+      snprintf(more, sizeof more, "%u,%u,%u,%u,%u,%u", h1, h2, h1, h2, h1, h2);
+      UINT32 six = ProxyBridge_AddProxyConfig(PROXY_TYPE_CHAIN, more, 0, NULL, NULL, FALSE);
+      CHECK(six != 0 && proxy_route(find_proxy_config(six), hops) == 6);                                                                                     /* six is the most */
+      /* a chain is edited like a proxy, but never into itself */
+      snprintf(more, sizeof more, "%u,%u", h1, ch);                CHECK(!ProxyBridge_EditProxyConfig(ch, PROXY_TYPE_CHAIN, more, 0, NULL, NULL, FALSE));
+      snprintf(more, sizeof more, "%u,%u", h1, h2);                CHECK(ProxyBridge_EditProxyConfig(ch, PROXY_TYPE_CHAIN, more, 0, NULL, NULL, FALSE) && find_proxy_config(ch)->chain[0] == h1);
+      /* TCP rules may use a chain, UDP rules that use one go direct (a chain carries no UDP) */
+      UINT32 r = ProxyBridge_AddRule("chain.exe", "*", "*", "*", RULE_PROTOCOL_BOTH, RULE_ACTION_PROXY, ch, FALSE);
+      { UINT32 id = 0;
+        CHECK(match_rule("chain.exe", ip4("8.8.8.8"), 443, FALSE, &id) == RULE_ACTION_PROXY && id == ch);
+        CHECK(usable_action(RULE_ACTION_PROXY, ch, FALSE) == RULE_ACTION_PROXY);
+        CHECK(usable_action(RULE_ACTION_PROXY, ch, TRUE)  == RULE_ACTION_DIRECT);                    /* a chain carries no UDP */
+        CHECK(usable_action(RULE_ACTION_PROXY, h1, TRUE)  == RULE_ACTION_PROXY); }                   /* a SOCKS5 proxy does */
+      ProxyBridge_DeleteRule(r);
+      /* a deleted hop makes the chain unusable: no route, the connection is dropped instead of skipping it */
+      ProxyBridge_DeleteProxyConfig(h2);
+      CHECK(proxy_route(find_proxy_config(ch), hops) == 0);
+      ProxyBridge_DeleteProxyConfig(six); ProxyBridge_DeleteProxyConfig(ch); ProxyBridge_DeleteProxyConfig(h1);
+    }
+
     return pbtest_done("test_engine");
 }

@@ -22,8 +22,35 @@ static void sort(const char* hosts0, const char* doms0, const char* wantHosts, c
     g_checks++;
 }
 
+static void write_text(const char* path, const char* txt) { FILE* f = NULL; fopen_s(&f, path, "wb"); fputs(txt, f); fclose(f); }
+
 int main(void)
 {
+    /* proxy chains (issue #202): a profile's chain, the engine id list, and rules whose proxy is gone */
+    { char path[MAX_PATH]; GetTempPathA(MAX_PATH, path); strcat_s(path, MAX_PATH, "pbtest_cli_chain.pbprofile");
+      write_text(path, "{\"ProxyConfigs\":[{\"Id\":4,\"Type\":\"SOCKS5\",\"Host\":\"10.0.0.1\",\"Port\":\"1080\"},"
+                       "{\"Id\":2,\"Type\":\"HTTP\",\"Host\":\"10.0.0.2\",\"Port\":\"8080\"},"
+                       "{\"Id\":9,\"Type\":\"CHAIN\",\"Chain\":[2, 4],\"SendDomainToProxy\":true},"
+                       "{\"Id\":8,\"Type\":\"CHAIN\",\"Chain\":[4]}],"
+                       "\"DefaultProxyConfigId\":2,\"ProxyRules\":[]}");
+      static PBProfile prof; CHECK(load_profile(path, &prof)); DeleteFileA(path);
+      CHECK(prof.num_configs == 4 && prof.configs[2].type == 2 && prof.configs[2].chain_n == 2 && prof.configs[2].chain[0] == 2 && prof.configs[2].chain[1] == 4);
+      CHECK(prof.configs[3].type == 2 && prof.configs[3].chain_n == 1);        /* kept, so it is reported when it is added, not dropped */
+      CHECK(prof.default_config_id == 2);
+      IdMap map[2] = { { 4, 104 }, { 2, 102 } };                               /* profile id -> engine id of the two plain proxies */
+      char ids[64];
+      CHECK(chain_id_list(&prof.configs[2], map, 2, ids, sizeof ids) && !strcmp(ids, "102,104"));   /* the order of the chain is kept */
+      CHECK(!chain_id_list(&prof.configs[3], map, 2, ids, sizeof ids));                              /* one proxy is no chain */
+      PBProxyConfig missing = prof.configs[2]; missing.chain[1] = 77;
+      CHECK(!chain_id_list(&missing, map, 2, ids, sizeof ids));                                      /* a proxy that is not in the profile */
+      PBRule r; memset(&r, 0, sizeof r); bool direct = true;
+      r.proxy_config_id = 4;  CHECK(rule_proxy_id(&prof, map, 2, &r, &direct) == 104 && !direct);
+      r.proxy_config_id = 55; CHECK(rule_proxy_id(&prof, map, 2, &r, &direct) == 0 && direct);       /* gone: direct, never another proxy */
+      r.proxy_config_id = 0;  CHECK(rule_proxy_id(&prof, map, 2, &r, &direct) == 102 && !direct);    /* none chosen: the profile's default */
+      prof.default_config_id = 31; CHECK(rule_proxy_id(&prof, map, 2, &r, &direct) == 104 && !direct); /* default gone: the first proxy */
+      CHECK(rule_proxy_id(&prof, map, 0, &r, &direct) == 0 && !direct);                                /* no proxy at all: nothing to pick */
+    }
+
     norm("google.com;\r\n *.google.com ;\n,github.com;", "google.com;*.google.com;github.com");
     norm("", ""); norm(";;", ""); norm("a\nb", "ab"); norm("*", "*");
 

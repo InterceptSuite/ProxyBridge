@@ -84,9 +84,27 @@ int main(void)
         wcscpy_s(r->name, 128, i ? L"b" : L"a"); wcscpy_s(r->proc, PB_APPS_MAX, L"*"); wcscpy_s(r->hosts, PB_HOSTS_MAX, L"*");
         wcscpy_s(r->ports, 128, L"*"); wcscpy_s(r->proto, 8, L"TCP"); wcscpy_s(r->action, 16, L"PROXY"); r->enabled = 1; r->localhost = i;   /* a: off, b: on */
     }
+    g.defaultCfgId = 7;
     CHECK(PB_ProfileSave(L"flags", &g));
     PB_ProfileLoad(L"flags", &h);
     CHECK(h.ruleCount == 2 && h.rule[0].localhost == 0 && h.rule[1].localhost == 1 && h.logEveryConnection == 1);
+    CHECK(h.defaultCfgId == 7);   /* the default proxy server survives save + load */
+    {   /* a proxy chain: its type and the order of its proxies survive save + load */
+        memset(&g, 0, sizeof g);
+        wcscpy_s(g.cfg[0].name, 128, L"Chain"); wcscpy_s(g.cfg[0].type, 16, L"CHAIN");
+        g.cfg[0].storedId = 9; g.cfg[0].chainN = 3; g.cfg[0].chain[0] = 4; g.cfg[0].chain[1] = 2; g.cfg[0].chain[2] = 7; g.cfgCount = 1;
+        CHECK(PB_ProfileSave(L"chain", &g));
+        PB_ProfileLoad(L"chain", &h);
+        CHECK(h.cfgCount == 1 && PB_IS_CHAIN(&h.cfg[0]) && h.cfg[0].chainN == 3 && h.cfg[0].chain[0] == 4 && h.cfg[0].chain[1] == 2 && h.cfg[0].chain[2] == 7);
+    }
+    {   /* which server "Default" means: the chosen one, else the first, else none */
+        PBProfile* d = &h; memset(d, 0, sizeof *d);
+        CHECK(PB_EffectiveDefaultCfg(d) == 0);
+        d->cfgCount = 2; d->cfg[0].storedId = 3; d->cfg[1].storedId = 5;
+        CHECK(PB_EffectiveDefaultCfg(d) == 3);       /* nothing chosen */
+        d->defaultCfgId = 5; CHECK(PB_EffectiveDefaultCfg(d) == 5);
+        d->defaultCfgId = 9; CHECK(PB_EffectiveDefaultCfg(d) == 3);   /* chosen server was deleted */
+    }
 
     /* 4. a long list (about 8000 characters) survives save + load without truncation */
     memset(&g, 0, sizeof g); g.ruleCount = 1;

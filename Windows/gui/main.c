@@ -165,12 +165,17 @@ static int ActionIdx(const wchar_t* s) { if (!_wcsicmp(s, L"DIRECT")) return 1; 
 static const wchar_t* ProtoName(int i)  { return i == 1 ? L"UDP" : i == 2 ? L"BOTH" : L"TCP"; }
 
 // log panel + connection filters (split out)
+static void CfgSummary(const PBConfig* c, wchar_t* out, int cch);   // defined below, the Flows tab uses it
 #include "ui/logview.h"
 #include "ui/flows.h"
 
 // forward decls
 static void SaveActive(void);
 static UINT32 ResolveNativeCfg(UINT32 storedId);
+static UINT32 EffectiveDefaultCfg(void);
+static void ResyncDefaultRules(void);
+static UINT32 EngineAddCfg(const PBConfig* c);
+static BOOL   EngineEditCfg(const PBConfig* c);
 static void ApplyConfigs(void);
 static void ApplyRules(void);
 static void UnapplyProfile(void);
@@ -216,7 +221,12 @@ static void PBConnCb(const char* proc, DWORD pid, const char* ip, unsigned short
         const wchar_t* proto  = (info && strstr(info, "(UDP)")) ? L"UDP" : L"TCP";
         const wchar_t* action = (info && _strnicmp(info, "Direct", 6) == 0) ? L"Direct"
                               : (info && _strnicmp(info, "Block",  5) == 0) ? L"Blocked" : L"Proxy";
-        if (!PassesLogFilters(wp ? wp : L"", wi ? wi : L"", wport, proto, action))
+        // the engine sends "name (ip)" when it knows the name: the IP filter must still see the bare IP
+        const wchar_t* fip = wi ? wi : L"";
+        const wchar_t* open = wcsrchr(fip, L'(');
+        wchar_t ipOnly[64];
+        if (open && open > fip && open[-1] == L' ') { lstrcpynW(ipOnly, open + 1, 64); size_t l = wcslen(ipOnly); if (l && ipOnly[l - 1] == L')') ipOnly[l - 1] = 0; fip = ipOnly; }
+        if (!PassesLogFilters(wp ? wp : L"", fip, wport, proto, action))
         { free(wp); free(wi); free(wf); return; }
     }
     wchar_t ts[16]; GetTimePrefix(ts, 16);
@@ -234,24 +244,96 @@ static void PBConnCb(const char* proc, DWORD pid, const char* ip, unsigned short
 // profile apply / persist
 static void SaveActive(void) { PB_ProfileSave(g_activeProfile, &g_profile); }
 
+static UINT32 EffectiveDefaultCfg(void) { return PB_EffectiveDefaultCfg(&g_profile); }
+
+// Send the rules that follow the default again, after the default (or the server list) changed.
+static void ResyncDefaultRules(void)
+{
+    for (int i = 0; i < g_profile.ruleCount; i++)
+        if (_wcsicmp(g_profile.rule[i].action, L"PROXY") == 0 && g_profile.rule[i].cfgStoredId == 0 && g_profile.rule[i].nativeId)
+            EngineEditRule(&g_profile.rule[i]);
+}
+
+// The engine id for a rule's proxy. 0 stays "the engine's first proxy" (no proxy chosen yet). A proxy or chain that
+// is gone, or that could not be added to the engine (a missing hop), gets an id no config has: the rule goes direct.
+#define PB_NO_PROXY 0xFFFFFFFFu
 static UINT32 ResolveNativeCfg(UINT32 storedId)
 {
+    if (storedId == 0) storedId = EffectiveDefaultCfg();
     for (int i = 0; i < g_profile.cfgCount; i++)
-        if (g_profile.cfg[i].storedId == storedId) return g_profile.cfg[i].nativeId;
-    return 0; // 0 => DLL uses first available config
+        if (g_profile.cfg[i].storedId == storedId) return g_profile.cfg[i].nativeId ? g_profile.cfg[i].nativeId : PB_NO_PROXY;
+    return storedId ? PB_NO_PROXY : 0;
+}
+
+// "host:port", or for a chain the names of its proxies joined with " > ".
+static void CfgSummary(const PBConfig* c, wchar_t* out, int cch)
+{
+    if (!PB_IS_CHAIN(c)) { _snwprintf_s(out, cch, _TRUNCATE, L"%s:%s", c->host, c->port); return; }
+    out[0] = 0;
+    for (int k = 0; k < c->chainN; k++)
+    {
+        const wchar_t* nm = L"?";
+        for (int i = 0; i < g_profile.cfgCount; i++)
+            if (g_profile.cfg[i].storedId == c->chain[k]) { nm = g_profile.cfg[i].name[0] ? g_profile.cfg[i].name : g_profile.cfg[i].host; break; }
+        size_t used = wcslen(out);
+        _snwprintf_s(out + used, cch - used, _TRUNCATE, L"%s%s", k ? L" > " : L"", nm);
+    }
+}
+
+// The engine knows a chain by the engine ids of its hops ("3,1,2"). FALSE when a hop is not in the engine.
+static BOOL ChainEngineList(const PBConfig* c, char* out, size_t cch)
+{
+    out[0] = 0;
+    if (c->chainN < 2) return FALSE;
+    for (int k = 0; k < c->chainN; k++)
+    {
+        UINT32 nid = 0;
+        for (int i = 0; i < g_profile.cfgCount; i++)
+            if (g_profile.cfg[i].storedId == c->chain[k] && !PB_IS_CHAIN(&g_profile.cfg[i])) nid = g_profile.cfg[i].nativeId;
+        if (!nid) return FALSE;
+        size_t used = strlen(out);
+        _snprintf_s(out + used, cch - used, _TRUNCATE, "%s%u", k ? "," : "", (unsigned)nid);
+    }
+    return TRUE;
+}
+
+// Add / edit one proxy or chain in the engine. Returns the engine id (0 = failed) / success.
+static UINT32 EngineAddCfg(const PBConfig* c)
+{
+    char h[256], u[256], p[256];
+    if (PB_IS_CHAIN(c))
+    {
+        char ids[128];
+        return ChainEngineList(c, ids, sizeof(ids)) ? g_api.AddProxyConfig(PB_PROXY_CHAIN, ids, 1, "", "", FALSE) : 0;
+    }
+    W2Ux(c->host, h, sizeof(h)); W2Ux(c->user, u, sizeof(u)); W2Ux(c->pass, p, sizeof(p));
+    return g_api.AddProxyConfig((_wcsicmp(c->type, L"HTTP") == 0) ? PB_PROXY_HTTP : PB_PROXY_SOCKS5,
+                                h, (unsigned short)_wtoi(c->port), u, p, c->sendDomain ? TRUE : FALSE);
+}
+static BOOL EngineEditCfg(const PBConfig* c)
+{
+    char h[256], u[256], p[256];
+    if (PB_IS_CHAIN(c))
+    {
+        char ids[128];
+        return ChainEngineList(c, ids, sizeof(ids)) && g_api.EditProxyConfig(c->nativeId, PB_PROXY_CHAIN, ids, 1, "", "", FALSE);
+    }
+    W2Ux(c->host, h, sizeof(h)); W2Ux(c->user, u, sizeof(u)); W2Ux(c->pass, p, sizeof(p));
+    return g_api.EditProxyConfig(c->nativeId, (_wcsicmp(c->type, L"HTTP") == 0) ? PB_PROXY_HTTP : PB_PROXY_SOCKS5,
+                                 h, (unsigned short)_wtoi(c->port), u, p, c->sendDomain ? TRUE : FALSE);
 }
 
 static void ApplyConfigs(void)
 {
-    for (int i = 0; i < g_profile.cfgCount; i++)
-    {
-        PBConfig* c = &g_profile.cfg[i];
-        int type = (_wcsicmp(c->type, L"HTTP") == 0) ? PB_PROXY_HTTP : PB_PROXY_SOCKS5;
-        char h[256], u[256], p[256];
-        W2Ux(c->host, h, sizeof(h)); W2Ux(c->user, u, sizeof(u)); W2Ux(c->pass, p, sizeof(p));
-        c->nativeId = g_api.AddProxyConfig((PBProxyType)type, h, (unsigned short)_wtoi(c->port), u, p, c->sendDomain ? TRUE : FALSE);
-        if (c->storedId == 0) c->storedId = PB_AllocConfigId(&g_profile);
-    }
+    // proxies first, then chains: a chain is sent as the engine ids of its proxies
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < g_profile.cfgCount; i++)
+        {
+            PBConfig* c = &g_profile.cfg[i];
+            if (PB_IS_CHAIN(c) != (pass == 1)) continue;
+            c->nativeId = EngineAddCfg(c);
+            if (c->storedId == 0) c->storedId = PB_AllocConfigId(&g_profile);
+        }
 }
 
 // The UTF-8 strings of one rule, in a single heap block (worst case 3 bytes per UTF-16 unit, so nothing is
@@ -370,6 +452,8 @@ static void BuildMainMenu(HWND hwnd)
     AppendMenuW(proxy, MF_STRING, IDM_PROXY_SETTINGS, T(S_M_PROXY_SETTINGS));
     AppendMenuW(proxy, MF_STRING, IDM_PROXY_RULES,    T(S_M_PROXY_RULES));
     AppendMenuW(proxy, MF_STRING, IDM_LOG_FILTERS,    T(S_M_LOGFILTERS));
+    AppendMenuW(proxy, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(proxy, MF_STRING, IDM_TRAY_EXIT,      T(S_M_EXIT));
     AppendTopMenu(bar, proxy, T(S_M_PROXY));
 
     HMENU profile = CreatePopupMenu();
@@ -912,6 +996,14 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             HMENU pm = CreatePopupMenu();
             AppendMenuW(pm, MF_STRING, IDM_TRAY_SHOW, T(S_TRAY_SHOW));
             AppendMenuW(pm, MF_STRING | (g_proxyEnabled ? MF_CHECKED : MF_UNCHECKED), IDM_PROXY_ENABLE, T(S_M_ENABLE));
+            if (g_profCount > 1)   // same ids as Profile > Switch, so WM_COMMAND handles both
+            {
+                HMENU sw = CreatePopupMenu();
+                for (int i = 0; i < g_profCount; i++)
+                    AppendMenuW(sw, MF_STRING | (_wcsicmp(g_profNames[i], g_activeProfile) == 0 ? MF_CHECKED : 0),
+                                (UINT_PTR)(IDM_PROFILE_SWITCH_BASE + i), g_profNames[i]);
+                AppendMenuW(pm, MF_POPUP, (UINT_PTR)sw, T(S_M_SWITCH));   // freed with pm
+            }
             AppendMenuW(pm, MF_SEPARATOR, 0, NULL);
             AppendMenuW(pm, MF_STRING, IDM_TRAY_EXIT, T(S_TRAY_EXIT));
             SetForegroundWindow(hwnd);
@@ -1248,9 +1340,14 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmd, int show)
     // Silent update check on startup (opt-out via the notification's "Don't Ask Again").
     if (PB_GetCheckUpdates()) UpdStartCheck(g_hMain, FALSE);
 
+    // Ctrl+Q only fires while this window is the active one, so it cannot clash with other apps.
+    ACCEL quit = { FCONTROL | FVIRTKEY, 'Q', IDM_TRAY_EXIT };
+    HACCEL accel = CreateAcceleratorTableW(&quit, 1);
+
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0)
     {
+        if (TranslateAcceleratorW(g_hMain, accel, &msg)) continue;
         if (IsDialogMessageW(g_hMain, &msg)) continue;
         TranslateMessage(&msg);
         DispatchMessageW(&msg);

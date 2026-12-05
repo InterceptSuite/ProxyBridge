@@ -6,11 +6,11 @@
 // (exe Properties → Details). Also mirror the numeric form in res\app.manifest's
 // <assemblyIdentity version="..."> when bumping.
 #define PB_VER_MAJOR 4
-#define PB_VER_MINOR 3
+#define PB_VER_MINOR 4
 #define PB_VER_PATCH 0
 #define PB_VER_BUILD 0
-#define PB_VER_STR   "4.3.0"     // narrow, for the .rc VERSIONINFO strings
-#define PB_VER_STRW  L"4.3.0"    // wide, for the C/About UI
+#define PB_VER_STR   "4.4.0"     // narrow, for the .rc VERSIONINFO strings
+#define PB_VER_STRW  L"4.4.0"    // wide, for the C/About UI
 
 #define IDI_APPICON                 101
 
@@ -72,6 +72,21 @@
 #define IDC_SV_EDIT                303
 #define IDC_SV_REMOVE              304
 #define IDC_SV_CHECK               305
+#define IDC_SV_DEFAULT             306
+#define IDC_SV_ADDCHAIN            307
+
+// Proxy Chain (edit) sub-dialog
+#define IDD_CHAIN                  360
+#define IDC_CH_NAME                361
+#define IDC_CH_LIST                362
+#define IDC_CH_PICK                363   // combo: the proxies that can be added
+#define IDC_CH_ADD                 364
+#define IDC_CH_UP                  365
+#define IDC_CH_DOWN                366
+#define IDC_CH_REMOVE              367
+#define IDC_CH_COUNT               368
+#define IDC_CH_L_NAME              369
+#define IDC_CH_G_LIST              370
 
 // Proxy Server (edit) sub-dialog
 #define IDD_SERVER                 320

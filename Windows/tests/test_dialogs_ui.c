@@ -9,6 +9,8 @@
 static UINT32 g_delProxy = 0;
 static UINT32 StubAddProxy(PBProxyType t, const char* ip, unsigned short p, const char* u, const char* pw, BOOL sd) { (void)t; (void)ip; (void)p; (void)u; (void)pw; (void)sd; return 500; }
 static BOOL   StubDelProxy(UINT32 id) { g_delProxy = id; return TRUE; }
+static UINT32 g_editProxy = 0; static char g_editHost[64];
+static BOOL   StubEditProxy(UINT32 id, PBProxyType t, const char* ip, unsigned short p, const char* u, const char* pw, BOOL sd) { (void)t; (void)p; (void)u; (void)pw; (void)sd; g_editProxy = id; strncpy_s(g_editHost, sizeof g_editHost, ip, _TRUNCATE); return TRUE; }
 
 static HWND g_dlg;
 static void Set(int id, const wchar_t* t) { SetDlgItemTextW(g_dlg, id, t); }
@@ -51,7 +53,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmd, int show)
     wcscpy_s(g_activeProfile, PB_NAME_MAX, L"uitest");
     INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES | ICC_LINK_CLASS };
     InitCommonControlsEx(&icc);
-    g_api.AddProxyConfig = StubAddProxy; g_api.DeleteProxyConfig = StubDelProxy;
+    g_api.AddProxyConfig = StubAddProxy; g_api.DeleteProxyConfig = StubDelProxy; g_api.EditProxyConfig = StubEditProxy;
 
     ZeroMemory(&g_profile, sizeof(g_profile));
     PBConfig* a = &g_profile.cfg[g_profile.cfgCount++]; a->storedId = 1; a->nativeId = 11; lstrcpynW(a->name, L"Burp", 128); lstrcpynW(a->type, L"SOCKS5", 16); lstrcpynW(a->host, L"127.0.0.1", 128); lstrcpynW(a->port, L"1080", 16);
@@ -69,8 +71,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmd, int show)
       Get(IDC_RE_HOSTS, t, 2048);  CHECK(!wcscmp(t, L"10.*.*.*;\r\ngithub.com;\r\n*.google.com"));        /* one entry per line in the editor */
       Get(IDC_RE_PORTS, t, 2048);  CHECK(!wcscmp(t, L"80;443"));
       CHECK(Checked(IDC_RE_ENABLED) && Checked(IDC_RE_LOCALHOST));
-      CHECK(ComboCount(IDC_RE_ACTION) == 2 + g_profile.cfgCount);                                          /* Direct, Block, one per proxy */
-      CHECK(ComboSel(IDC_RE_ACTION) == 3);                                                                 /* proxy #2 (stored id 2) */
+      CHECK(ComboCount(IDC_RE_ACTION) == 3 + g_profile.cfgCount);                                          /* Direct, Block, Default, one per proxy */
+      CHECK(ComboSel(IDC_RE_ACTION) == 4);                                                                 /* proxy #2 (stored id 2) */
       CHECK(Visible(IDC_RE_LOCALHOST) && Visible(IDC_RE_EX_LOCAL));                                         /* a proxy is selected: the option is shown */
       Combo(IDC_RE_ACTION, 0);  CHECK(!Visible(IDC_RE_LOCALHOST) && !Visible(IDC_RE_EX_LOCAL));            /* Direct: hidden */
       Combo(IDC_RE_ACTION, 1);  CHECK(!Visible(IDC_RE_LOCALHOST));                                          /* Block: hidden */
@@ -80,11 +82,20 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmd, int show)
       Set(IDC_RE_NAME, L"");
       Set(IDC_RE_HOSTS, L"  a.com ;\r\n b.org ,\r\n\r\n 10.0.0.0\r\n");
       Set(IDC_RE_PORTS, L"");
-      Combo(IDC_RE_ACTION, 3);
+      Combo(IDC_RE_ACTION, 4);
       SendMessageW(g_dlg, WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED), (LPARAM)GetDlgItem(g_dlg, IDOK));
       CHECK(!wcscmp(r.name, L"ProxyBridge Rule"));                                                         /* empty name gets the default */
       CHECK(!wcscmp(r.hosts, L"a.com;b.org;10.0.0.0"));                                                    /* blanks, line breaks and empty entries removed */
       CHECK(!wcscmp(r.ports, L"*") && !wcscmp(r.action, L"PROXY") && r.cfgStoredId == 2 && r.localhost == 1 && r.enabled == 1);
+      DestroyWindow(g_dlg); }
+
+    /* "Default" (item 2) is saved as a proxy rule with stored id 0, and opens selected again */
+    { PBRule r; ZeroMemory(&r, sizeof r); lstrcpynW(r.proc, L"x.exe", 256); lstrcpynW(r.hosts, L"*", PB_HOSTS_MAX); lstrcpynW(r.ports, L"*", 128); lstrcpynW(r.proto, L"TCP", 8);
+      lstrcpynW(r.action, L"PROXY", 16); r.cfgStoredId = 0; r.enabled = 1;
+      g_dlg = OpenRuleEditor(&r);
+      CHECK(ComboSel(IDC_RE_ACTION) == 2);
+      SendMessageW(g_dlg, WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED), (LPARAM)GetDlgItem(g_dlg, IDOK));
+      CHECK(!wcscmp(r.action, L"PROXY") && r.cfgStoredId == 0);
       DestroyWindow(g_dlg); }
 
     /* line breaks after a ';' are formatting only */
@@ -173,13 +184,73 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmd, int show)
     CHECK(g_dlg != NULL);
     { HWND lv = GetDlgItem(g_dlg, IDC_SV_LIST);
       CHECK(ListView_GetItemCount(lv) == 2);
-      wchar_t t[128]; ListView_GetItemText(lv, 0, 0, t, 128); CHECK(!wcscmp(t, L"Burp"));
+      wchar_t t[128]; ListView_GetItemText(lv, 0, 0, t, 128); CHECK(!wcscmp(t, L"Burp (Default)"));    /* the first server is the default (#274) */
+      ListView_GetItemText(lv, 1, 0, t, 128); CHECK(!wcscmp(t, L"Corp"));
       ListView_SetItemState(lv, 0, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
       SendMessageW(g_dlg, WM_COMMAND, MAKEWPARAM(IDC_SV_REMOVE, BN_CLICKED), (LPARAM)GetDlgItem(g_dlg, IDC_SV_REMOVE));
       CHECK(g_delProxy == 11 && g_profile.cfgCount == 1 && g_profile.cfg[0].storedId == 2 && ListView_GetItemCount(lv) == 1);   /* the right proxy went */
       SendMessageW(g_dlg, WM_COMMAND, MAKEWPARAM(IDC_SV_REMOVE, BN_CLICKED), (LPARAM)GetDlgItem(g_dlg, IDC_SV_REMOVE));            /* nothing selected: nothing happens */
       CHECK(g_profile.cfgCount == 1);
       DestroyWindow(g_dlg); }
+
+    /* ================= proxy chains (issue #202) ================= */
+    ZeroMemory(&g_profile, sizeof(g_profile));
+    { const wchar_t* nm[] = { L"A", L"B", L"C" };
+      for (int i = 0; i < 3; i++) { PBConfig* c = &g_profile.cfg[g_profile.cfgCount++]; c->storedId = i + 1; c->nativeId = 11 + i; lstrcpynW(c->name, nm[i], 128); lstrcpynW(c->type, L"SOCKS5", 16); lstrcpynW(c->host, L"10.0.0.1", 128); lstrcpynW(c->port, L"1080", 16); }
+      PBConfig* x = &g_profile.cfg[g_profile.cfgCount++]; x->storedId = 4; x->nativeId = 14; lstrcpynW(x->name, L"X", 128); lstrcpynW(x->type, L"CHAIN", 16);
+      x->chainN = 3; x->chain[0] = 1; x->chain[1] = 2; x->chain[2] = 3;
+      PBConfig* y = &g_profile.cfg[g_profile.cfgCount++]; y->storedId = 5; y->nativeId = 15; lstrcpynW(y->name, L"Y", 128); lstrcpynW(y->type, L"CHAIN", 16);
+      y->chainN = 2; y->chain[0] = 1; y->chain[1] = 2;
+      wchar_t t[128]; CfgSummary(x, t, 128); CHECK(!wcscmp(t, L"A > B > C"));                          /* a chain is shown by the names of its proxies */
+      CfgSummary(&g_profile.cfg[0], t, 128); CHECK(!wcscmp(t, L"10.0.0.1:1080"));
+      CHECK(ChainsUsing(2) == 2 && ChainsUsing(3) == 1 && ChainsUsing(4) == 0);
+      /* the delete prompt counts the proxy rules that go direct: on the proxy, or on a chain left with < 2 proxies */
+      { const UINT32 use[] = { 3, 5, 4, 0, 2, 1 };                                                   /* C, Y, X, Default, (Direct), A */
+        for (int i = 0; i < 6; i++) { PBRule* r = &g_profile.rule[g_profile.ruleCount++]; r->cfgStoredId = use[i]; lstrcpynW(r->action, i == 4 ? L"DIRECT" : L"PROXY", 16); }
+        CHECK(RulesGoingDirect(2) == 1 && RulesGoingDirect(1) == 2 && RulesGoingDirect(3) == 1 && RulesGoingDirect(5) == 1 && RulesGoingDirect(4) == 1);
+        g_profile.ruleCount = 0; }
+      /* taking B out: X keeps A and C (and is sent to the engine), Y is left with one proxy and is deleted */
+      g_delProxy = 0; g_editProxy = 0; g_editHost[0] = 0;
+      DropFromChains(2);
+      CHECK(g_profile.cfgCount == 4 && g_profile.cfg[3].storedId == 4 && g_profile.cfg[3].chainN == 2 && g_profile.cfg[3].chain[0] == 1 && g_profile.cfg[3].chain[1] == 3);
+      CHECK(g_delProxy == 15 && g_editProxy == 14 && !strcmp(g_editHost, "11,13"));                   /* the engine got the ids of A and C */
+      DropFromChains(3);                                                                              /* X is left with A only: gone too */
+      CHECK(g_profile.cfgCount == 3 && g_delProxy == 14 && ChainsUsing(1) == 0);
+    }
+    { /* the chain editor: add, reorder, remove, the 6 proxy limit */
+      PBConfig c; ZeroMemory(&c, sizeof c); lstrcpynW(c.name, L"Mine", 128);
+      g_dlg = CreateDialogParamW(g_hInst, MAKEINTRESOURCEW(IDD_CHAIN), NULL, ChainEditDlgProc, (LPARAM)&c);
+      ShowWindow(g_dlg, SW_SHOW);
+      CHECK(g_dlg != NULL && ComboCount(IDC_CH_PICK) == 3);                                            /* only plain proxies can be added */
+      HWND lv = GetDlgItem(g_dlg, IDC_CH_LIST);
+      #define CH_CLICK(id) SendMessageW(g_dlg, WM_COMMAND, MAKEWPARAM(id, BN_CLICKED), (LPARAM)GetDlgItem(g_dlg, id))
+      #define CH_PICK(i)   SendDlgItemMessageW(g_dlg, IDC_CH_PICK, CB_SETCURSEL, (i), 0)
+      #define CH_ROW(i)    ListView_SetItemState(lv, (i), LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED)
+      CH_PICK(0); CH_CLICK(IDC_CH_ADD); CH_PICK(1); CH_CLICK(IDC_CH_ADD); CH_PICK(2); CH_CLICK(IDC_CH_ADD);
+      CHECK(c.chainN == 3 && c.chain[0] == 1 && c.chain[1] == 2 && c.chain[2] == 3 && ListView_GetItemCount(lv) == 3);
+      CH_ROW(2); CH_CLICK(IDC_CH_UP);   CHECK(c.chain[1] == 3 && c.chain[2] == 2);                     /* 1,3,2 */
+      CH_ROW(0); CH_CLICK(IDC_CH_UP);   CHECK(c.chain[0] == 1);                                         /* first row cannot go up */
+      CH_ROW(0); CH_CLICK(IDC_CH_DOWN); CHECK(c.chain[0] == 3 && c.chain[1] == 1 && c.chain[2] == 2);   /* 3,1,2 */
+      CH_ROW(2); CH_CLICK(IDC_CH_DOWN); CHECK(c.chain[2] == 2 && c.chainN == 3);                        /* last row cannot go down */
+      CH_ROW(1); CH_CLICK(IDC_CH_REMOVE); CHECK(c.chainN == 2 && c.chain[0] == 3 && c.chain[1] == 2);   /* 3,2 */
+      for (int i = 0; i < 6; i++) { CH_PICK(0); CH_CLICK(IDC_CH_ADD); }
+      CHECK(c.chainN == PB_MAX_HOPS);                                                                   /* the 7th is refused */
+      Set(IDC_CH_NAME, L"");
+      CH_CLICK(IDOK);
+      CHECK(!wcscmp(c.type, L"CHAIN") && !wcscmp(c.name, L"Proxy Chain") && c.host[0] == 0);            /* empty name gets the default */
+      DestroyWindow(g_dlg); }
+
+    /* a rule's proxy in the engine: a proxy that is gone, or a chain that could not be added, must not become "the first proxy" */
+    ZeroMemory(&g_profile, sizeof(g_profile));
+    { PBConfig* a = &g_profile.cfg[g_profile.cfgCount++]; a->storedId = 1; a->nativeId = 11; lstrcpynW(a->type, L"SOCKS5", 16);
+      PBConfig* x = &g_profile.cfg[g_profile.cfgCount++]; x->storedId = 4; x->nativeId = 0;  lstrcpynW(x->type, L"CHAIN", 16);   /* a chain the engine refused */
+      CHECK(ResolveNativeCfg(1) == 11);                                  /* a normal proxy: its engine id */
+      CHECK(ResolveNativeCfg(4) == PB_NO_PROXY);                         /* in the profile but not in the engine: direct */
+      CHECK(ResolveNativeCfg(99) == PB_NO_PROXY);                        /* deleted: direct */
+      CHECK(ResolveNativeCfg(0) == 11);                                  /* "Default" with nothing chosen: the first proxy */
+      g_profile.defaultCfgId = 4; CHECK(ResolveNativeCfg(0) == PB_NO_PROXY);   /* the default is a chain the engine refused */
+      g_profile.cfgCount = 0;     CHECK(ResolveNativeCfg(0) == 0 && ResolveNativeCfg(5) == PB_NO_PROXY);   /* no proxies at all */
+    }
 
     /* ================= log filters list ================= */
     g_profile.filterCount = 2;

@@ -5,11 +5,6 @@
 // ProxyBridge.c (globals + lifecycle), pb_net.c, pb_rules.c, pb_conn.c.
 // Defines, structs, extern globals and cross-module prototypes live here.
 
-// select() sets hold 64 sockets by default and FD_SET silently drops the rest. The UDP relay watches two sockets per
-// SOCKS5 proxy plus its own two, which is 66 with 32 proxies, so the sets must be bigger. Must come before winsock2.h.
-#ifndef FD_SETSIZE
-#define FD_SETSIZE 128
-#endif
 #include <winsock2.h>
 #include <windows.h>
 #include "ProxyBridge.h"
@@ -22,8 +17,6 @@
 #include <string.h>
 #include "windivert.h"
 
-typedef char pb_fd_setsize_fits_all_proxies[(FD_SETSIZE >= 2 * MAX_PROXY_CONFIGS + 4) ? 1 : -1];   // compile error if MAX_PROXY_CONFIGS grows past it
-
 #pragma comment(lib, "iphlpapi.lib")
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "advapi32.lib")   // token elevation check for the firewall rule
@@ -33,7 +26,7 @@ typedef char pb_fd_setsize_fits_all_proxies[(FD_SETSIZE >= 2 * MAX_PROXY_CONFIGS
 #define LOCAL_UDP_RELAY_PORT 34011  // its running UDP port still make sure to not run on same port as TCP, opening same port and tcp and udp cause issue and handling port at relay server response injection
 #define MAX_PROCESS_NAME 1024        // one process image name / path read from the OS
 #define MAX_RULE_PROCESS_LIST 24576  // a rule's Applications list in UTF-8: 8191 UTF-16 characters at up to 3 bytes each
-#define VERSION "4.3.0"
+#define VERSION "4.4.0"
 #define PID_CACHE_SIZE 1024
 #define PID_CACHE_TTL_MS 30000
 // Single packet-processor thread eliminates TCP packet reordering.
@@ -114,10 +107,7 @@ typedef struct CONNECTION_INFO {
     BOOL   is_ipv6;
     UINT8  src_ip6[16];        // raw IPv6 src (only valid when is_ipv6)
     UINT8  orig_dest_ip6[16];  // raw IPv6 dest (only valid when is_ipv6)
-    struct CONNECTION_INFO *next;      // chain in the forward table (keyed by src_port)
-    struct CONNECTION_INFO *rev_next;  // chain in the reverse table (keyed by orig_dest)
-    UINT32 rev_bucket;                 // reverse bucket this entry is currently linked in
-    BOOL   in_rev;                     // TRUE while linked in the reverse table
+    struct CONNECTION_INFO *next;      // chain in the table (keyed by src_port)
     UINT8  fin_flags;                  // TCP: 1 = app sent FIN, 2 = relay sent FIN (entry dropped when both seen)
     DWORD  pid;                        // owning process (shown in the live connections view)
     UINT32 rule_id;                    // rule that matched (live connections view)
@@ -182,11 +172,9 @@ typedef struct {
     char password[256];
     BOOL send_domain_to_proxy;  // TRUE = proxy resolves DNS (send hostname), FALSE = send IP
     UINT32 resolved_ip;         // cached at add/edit time - avoids DNS per connection
-    ULONGLONG last_udp_attempt;
-    SOCKET udp_tcp_ctrl;
-    SOCKET udp_send_sock;
-    struct sockaddr_in udp_relay_addr;
-    BOOL udp_connected;
+    UINT32 gen;                 // bumped by every edit: the UDP relay drops associations made with the old settings
+    UINT32 chain[MAX_CHAIN_HOPS];   // PROXY_TYPE_CHAIN only: the hop config ids, in order
+    int chain_n;
 } PROXY_CONFIG;
 
 typedef BOOL (*token_match_func)(const char *token, const void *data);
@@ -196,7 +184,6 @@ extern PROXY_CONFIG g_proxy_configs[MAX_PROXY_CONFIGS];
 extern int g_proxy_config_count;
 extern UINT32 g_next_config_id;
 extern CONNECTION_INFO *connection_hash_table[CONNECTION_HASH_SIZE];
-extern CONNECTION_INFO *connection_rev_table[CONNECTION_HASH_SIZE];
 extern LOGGED_CONNECTION *logged_connections;
 extern int g_logged_count;  // running length of logged_connections (guarded by `lock`)
 extern PROCESS_RULE *rules_list;
@@ -322,8 +309,12 @@ void update_has_active_rules(void);
 
 // ---- pb_proxy.c ----
 PROXY_CONFIG* find_proxy_config(UINT32 config_id);
+RuleAction usable_action(RuleAction action, UINT32 proxy_config_id, BOOL is_udp);
+int  proxy_route(const PROXY_CONFIG *cfg, PROXY_CONFIG *hops[MAX_CHAIN_HOPS]);
+int  chain_tunnel(SOCKET s, PROXY_CONFIG *const hops[MAX_CHAIN_HOPS], int n, int *failed);
+void proxy_describe(const PROXY_CONFIG *cfg, char *out, size_t cch);
 BOOL any_socks5_config(void);
-BOOL is_proxy_config_referenced(UINT32 config_id);
+BOOL is_proxy_config_used_for_udp(UINT32 config_id);
 
 // ---- pb_dns.c ----
 void dns_cache_init(void);
@@ -344,22 +335,18 @@ int socks5_connect_domain(SOCKET s, const char *hostname, UINT16 dest_port, cons
 int socks5_connect(SOCKET s, UINT32 dest_ip, UINT16 dest_port, const PROXY_CONFIG *cfg);
 int socks5_connect_v6(SOCKET s, const UINT8 dest_ip6[16], UINT16 dest_port, const PROXY_CONFIG *cfg);
 int socks5_udp_associate_with_config(SOCKET s, struct sockaddr_in *relay_addr, const PROXY_CONFIG *cfg);
-BOOL establish_udp_associate_for_config(PROXY_CONFIG *cfg);
 
 // ---- pb_http.c ----
 int http_connect_v6(SOCKET s, const UINT8 dest_ip6[16], UINT16 dest_port, const PROXY_CONFIG *cfg);
 int http_connect(SOCKET s, UINT32 dest_ip, UINT16 dest_port, const PROXY_CONFIG *cfg);
 
 // ---- pb_conntrack.c ----
-UINT32 rev_hash_v4(UINT32 dest_ip, UINT16 dest_port);
-UINT32 rev_hash_v6(const UINT8 dest_ip6[16], UINT16 dest_port);
-void rev_insert(CONNECTION_INFO *c);
-void rev_unlink(CONNECTION_INFO *c);
 void add_connection(UINT16 src_port, BOOL is_udp, UINT32 src_ip, UINT32 dest_ip, UINT16 dest_port, UINT32 proxy_config_id, DWORD pid, UINT32 rule_id);
 void add_connection_v6(UINT16 src_port, BOOL is_udp, const UINT8 src_ip6[16], const UINT8 dest_ip6[16], UINT16 dest_port, UINT32 proxy_config_id, DWORD pid, UINT32 rule_id);
 BOOL get_connection_full_v6(UINT16 src_port, BOOL is_udp, UINT8 dest_ip6[16], UINT16 *dest_port, UINT32 *proxy_config_id);
-// acct_down: payload bytes to add to the winning flow's "received" counter (0 = none)
-BOOL find_v6_udp_sender(const UINT8 orig_dest_ip6[16], UINT16 orig_dest_port, UINT8 src_ip6[16], UINT16 *src_port, UINT32 acct_down);
+// The UDP relay's view of a proxied UDP flow (by local port and family): its proxy, owner and the app's own address
+// (any out pointer may be NULL). Adds the payload bytes sent / received and keeps the flow alive, in one lookup.
+BOOL udp_flow_get(UINT16 port, BOOL is_ipv6, UINT32 up, UINT32 down, UINT32 *proxy_config_id, DWORD *pid, UINT8 app_ip[16]);
 // UDP flow validation for the app->relay redirect. A UDP "connection" is keyed by source port
 // only, so it must be re-checked on every datagram: (a) if the destination changed (a socket
 // that moves to another server, e.g. a voice call migrating) the entry is retargeted, and
@@ -404,8 +391,14 @@ void add_logged_connection(DWORD pid, UINT32 dest_ip, UINT16 dest_port, RuleActi
 BOOL connection_log_wanted(DWORD pid, UINT32 dest_key, UINT16 dest_port, UINT16 src_port, BOOL is_udp, RuleAction action);
 void clear_logged_connections(void);
 
-// ---- pb_relay.c ----
+// ---- pb_udp.c ----
 DWORD WINAPI udp_relay_server(LPVOID arg);
+// The SOCKS5 UDP header that rides inside a redirected datagram (ip4 or ip6 is NULL). FALSE: drop the packet.
+BOOL udp_hdr_insert(UINT8 *pkt, UINT *len, PWINDIVERT_IPHDR ip4, PWINDIVERT_IPV6HDR ip6, PWINDIVERT_UDPHDR udp);
+BOOL udp_hdr_strip(UINT8 *pkt, UINT *len, PWINDIVERT_IPHDR ip4, PWINDIVERT_IPV6HDR ip6, PWINDIVERT_UDPHDR udp);
+BOOL udp_own_port(UINT16 port);   // a local port of the relay's own sockets to the proxy
+
+// ---- pb_relay.c ----
 DWORD WINAPI local_proxy_server(LPVOID arg);
 DWORD WINAPI connection_handler(LPVOID arg);
 DWORD WINAPI one_way_relay(LPVOID arg);

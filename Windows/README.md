@@ -14,6 +14,7 @@ Universal proxy client for Windows applications - route any application through 
     - [GUI Application](#gui-application)
       - [Proxy Settings](#proxy-settings)
       - [Multiple Proxy Configurations](#multiple-proxy-configurations)
+      - [Proxy Chains](#proxy-chains)
       - [Process Rules](#process-rules)
       - [Exporting and Importing Rules](#exporting-and-importing-rules)
       - [Activity Monitoring](#activity-monitoring)
@@ -81,12 +82,23 @@ ProxyBridge supports multiple proxy server configurations simultaneously. Each p
 - Add multiple proxy servers (SOCKS5 and HTTP, mixed) in **Proxy Settings**
 - Each proxy entry gets a unique ID
 - When creating a **Proxy Rule**, select which proxy configuration to route through via the **Proxy Config** selector
-- If a rule's assigned proxy config is not found, ProxyBridge falls back to the first available configuration
+- If a rule's assigned proxy or chain is gone, the rule goes direct. It never switches to another proxy. A rule with no proxy chosen uses the first one
 
 **Example use cases:**
 - Route `chrome.exe` through a SOCKS5 proxy and `curl.exe` through an HTTP proxy simultaneously
 - Test against multiple proxy endpoints without restarting
 - Assign latency-sensitive apps to a local proxy and others to a remote one
+
+#### Proxy Chains
+
+A chain sends traffic through two to six of your proxies in a row, for example a SOCKS5 proxy and then an HTTP proxy. Proxies can be mixed and each keeps its own login. Only the last proxy is told the real destination.
+
+- In **Proxy Settings** click **Add Chain...**, name it, and add the proxies in the order the traffic should go (use **Up** and **Down** to reorder). It needs at least two proxies already added.
+- Pick the chain in a rule like any other proxy, or make it the default.
+- Chains carry TCP only. A UDP rule that uses a chain goes direct.
+- If a proxy in the chain is unreachable, the connection fails. It never goes around the missing proxy.
+- A chain cannot be tested with **Proxy Test**; test its proxies one by one. Removing a proxy takes it out of its chains, and a chain left with fewer than two proxies is deleted.
+- In a profile, a chain is a `ProxyConfigs[]` entry with `"Type": "CHAIN"` and `"Chain": [id, id, ...]` (the `Id` of each proxy, first proxy first). The CLI runs it like the GUI does.
 
 #### Process Rules
 
@@ -264,7 +276,7 @@ The CLI reads `.pbprofile` files exported directly from the GUI (**Profile → E
 
 | Field | Description |
 |---|---|
-| `ProxyConfigs[]` | Array of proxy servers (SOCKS5 or HTTP, up to 32) |
+| `ProxyConfigs[]` | Array of proxy servers (SOCKS5, HTTP or CHAIN, up to 32) |
 | `ProxyRules[]` | Array of routing rules (up to 256) |
 | `ProxyRules[].LocalhostViaProxy` | Per rule: also proxy `127.x.x.x` / `::1` traffic that matches this rule (default `false`) |
 | `IsTrafficLoggingEnabled` | Enable/disable connection logging |
@@ -398,7 +410,15 @@ Commands:
   - Many UDP applications use HTTP/3 and DTLS protocols - ensure your proxy handles these
   - **Testing**: Try [Nexus Proxy](https://github.com/InterceptSuite/nexus-proxy) to test ProxyBridge UDP/HTTP3/DTLS support
 
-- **Multiple Proxy Configurations**: Up to 32 proxy server configurations can be active simultaneously. Rules can each be assigned to a specific proxy config. If the assigned config is not found, ProxyBridge falls back to the first available config. This allows routing different apps through different proxies without any application-side configuration.
+  **Games, voice and P2P (NAT type)**: each proxied UDP socket gets its own UDP ASSOCIATE, so the proxy gives it its own
+  public port. One socket can talk to any number of peers, every reply arrives with its real sender address, and a peer
+  the program never contacted can reach it if the proxy allows that. The NAT type a program sees is therefore the
+  proxy's own: "open" (full cone) needs a SOCKS5 server that forwards datagrams from any address to the association,
+  such as Xray, sing-box or hev-socks5-server. Every active UDP socket holds one TCP connection to the proxy; up to 512
+  have their own association, more share one per proxy (they then only get replies from the address they sent to last).
+  The first datagram is never held back: ProxyBridge keeps one association per proxy ready in advance.
+
+- **Multiple Proxy Configurations**: Up to 32 proxy server configurations can be active simultaneously. Rules can each be assigned to a specific proxy config. If the assigned config is gone, the rule goes direct (it never switches to another proxy). This allows routing different apps through different proxies without any application-side configuration.
 
 ## How It Works
 

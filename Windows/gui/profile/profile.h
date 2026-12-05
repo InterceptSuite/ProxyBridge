@@ -15,6 +15,7 @@
 #define PB_MAX_RULE    128
 #define PB_MAX_FILTER  64
 #define PB_NAME_MAX    64
+#define PB_MAX_HOPS    6      // a proxy chain has 2 to 6 proxies (MAX_CHAIN_HOPS in the engine)
 #define PB_HOSTS_MAX   8192   // Target Hosts: one ";"-separated list of IPs and domain names (8191 characters + NUL)
 #define PB_APPS_MAX    8192   // Applications field: a "; "-separated list of many programs (8191 characters + NUL)
 
@@ -22,13 +23,17 @@ typedef struct {
     UINT32  storedId;              // Id as written in the profile
     UINT32  nativeId;              // id returned by AddProxyConfig after apply
     wchar_t name[128];            // friendly label (GUI-only; not sent to the core)
-    wchar_t type[16];             // "SOCKS5" | "HTTP"
+    wchar_t type[16];             // "SOCKS5" | "HTTP" | "CHAIN" (host/port/user/pass unused, the hops are in chain[])
     wchar_t host[128];
     wchar_t port[16];
     wchar_t user[128];
     wchar_t pass[128];
     int     sendDomain;           // 1 = proxy resolves DNS (send hostname), 0 = send IP
+    UINT32  chain[PB_MAX_HOPS];   // CHAIN only: storedId of each hop, first hop first
+    int     chainN;
 } PBConfig;
+
+#define PB_IS_CHAIN(c) (_wcsicmp((c)->type, L"CHAIN") == 0)
 
 typedef struct {
     UINT32  nativeId;              // id returned by AddRule after apply
@@ -52,6 +57,8 @@ typedef struct {
 // Never reused, so a rule can never silently start pointing at a proxy added after its own was deleted.
 typedef struct PBProfile PBProfile;
 UINT32 PB_AllocConfigId(PBProfile* p);
+// The server rules set to "Default" use: the chosen one while it exists, else the first, else 0 (no server).
+UINT32 PB_EffectiveDefaultCfg(const PBProfile* p);
 
 typedef struct PBProfile {
     int      trafficLogging;
@@ -59,6 +66,7 @@ typedef struct PBProfile {
     int      logEveryConnection;   // 1 = the Connections log shows every new connection, not just the first of identical ones
     int      closeToTray;
     int      fontZoom;            // UI/log text zoom in percent (60-300), 100 = DPI default
+    UINT32   defaultCfgId;        // server that rules set to "Default" (rule ProxyConfigId 0) use; 0 or a missing id = the first server
     UINT32   nextCfgId;           // next stable proxy-config id to hand out (persisted; ids are never reused)
     wchar_t  language[8];         // "en" | "zh"
     PBConfig cfg[PB_MAX_CFG];   int cfgCount;

@@ -14,13 +14,15 @@ extern "C" {
 #endif
 
 #define MAX_PROXY_CONFIGS 32
+#define MAX_CHAIN_HOPS    6
 
 typedef void (*LogCallback)(const char* message);
 typedef void (*ConnectionCallback)(const char* process_name, DWORD pid, const char* dest_ip, UINT16 dest_port, const char* proxy_info);
 
 typedef enum {
     PROXY_TYPE_HTTP = 0,
-    PROXY_TYPE_SOCKS5 = 1
+    PROXY_TYPE_SOCKS5 = 1,
+    PROXY_TYPE_CHAIN = 2     // a chain of 2 to MAX_CHAIN_HOPS other configs, see ProxyBridge_AddProxyConfig
 } ProxyType;
 
 typedef enum {
@@ -37,6 +39,9 @@ typedef enum {
 
 // Multiple proxy config management
 // proxy_ip can be IP address or hostname; returns config_id (>0) on success, 0 on failure
+// Proxy chain (issue #202): type PROXY_TYPE_CHAIN, proxy_ip = the ids of 2 to MAX_CHAIN_HOPS existing SOCKS5/HTTP configs
+//                       separated by commas, in the order the traffic goes ("3,1,2"); proxy_port, credentials and
+//                       send_domain_to_proxy are ignored (every hop uses its own). TCP only: UDP rules that use a chain go direct.
 // send_domain_to_proxy: TRUE = the proxy resolves DNS (send hostname; socks5h / CONNECT domain),
 //                       FALSE = resolve locally and send the IP (socks5 / CONNECT ip). Per-config.
 PROXYBRIDGE_API UINT32 ProxyBridge_AddProxyConfig(ProxyType type, const char* proxy_ip, UINT16 proxy_port, const char* username, const char* password, BOOL send_domain_to_proxy);
@@ -49,7 +54,7 @@ PROXYBRIDGE_API int    ProxyBridge_TestProxyConfig(UINT32 config_id, const char*
 typedef void (*ProxyTestLogCallback)(const char* line, void* user);
 PROXYBRIDGE_API int    ProxyBridge_TestProxyConfigEx(UINT32 config_id, const char* target_host, UINT16 target_port, ProxyTestLogCallback callback, void* user);
 
-// Rule management - proxy_config_id selects which proxy config the rule uses (0 = first available)
+// Rule management - proxy_config_id selects which proxy config the rule uses (0 = first available; an id that no longer exists = the rule goes direct)
 // localhost_via_proxy: per rule. TRUE = connections to localhost (127.x / ::1) that match this rule are proxied;
 // FALSE = they are sent direct (most proxies refuse localhost, and it never reaches a remote proxy's own machine).
 // target_domains: semicolon/comma separated domain patterns ("*", "google.com", "*.google.com"); NULL/"" = no domain restriction.

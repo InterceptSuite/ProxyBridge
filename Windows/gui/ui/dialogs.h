@@ -113,10 +113,14 @@ static void RefreshServerList(HWND lv)
     {
         PBConfig* c = &g_profile.cfg[i];
         LVITEMW it; ZeroMemory(&it, sizeof(it));
-        it.mask = LVIF_TEXT; it.iItem = i; it.pszText = c->name[0] ? c->name : c->host;
+        wchar_t label[160];
+        _snwprintf_s(label, 160, _TRUNCATE, c->storedId == EffectiveDefaultCfg() ? L"%s (%s)" : L"%s", c->name[0] ? c->name : c->host, T(S_DEFAULT));
+        it.mask = LVIF_TEXT; it.iItem = i; it.pszText = label;
         ListView_InsertItem(lv, &it);
-        ListView_SetItemText(lv, i, 1, c->host);
-        ListView_SetItemText(lv, i, 2, c->port);
+        wchar_t where[300];
+        if (PB_IS_CHAIN(c)) CfgSummary(c, where, 300); else lstrcpynW(where, c->host, 300);
+        ListView_SetItemText(lv, i, 1, where);
+        ListView_SetItemText(lv, i, 2, PB_IS_CHAIN(c) ? L"-" : c->port);
         ListView_SetItemText(lv, i, 3, c->type);
     }
 }
@@ -195,6 +199,114 @@ INT_PTR CALLBACK ServerEditDlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         case IDCANCEL: EndDialog(dlg, 0); return TRUE;
         }
         return FALSE;
+    }
+    return FALSE;
+}
+
+// Proxy Chain editor (issue #202). lParam is a PBConfig* (a copy; written back on OK, which returns 1).
+// Traffic goes through the listed proxies in order; 2 to PB_MAX_HOPS of them.
+static void ChainRefresh(HWND dlg, const PBConfig* c, int select)
+{
+    HWND lv = GetDlgItem(dlg, IDC_CH_LIST);
+    ListView_DeleteAllItems(lv);
+    for (int k = 0; k < c->chainN; k++)
+    {
+        wchar_t t[360] = L"?";
+        for (int i = 0; i < g_profile.cfgCount; i++)
+            if (g_profile.cfg[i].storedId == c->chain[k])
+            {
+                const PBConfig* h = &g_profile.cfg[i];
+                _snwprintf_s(t, 360, _TRUNCATE, L"%d.  %s  %s  %s:%s", k + 1, h->name[0] ? h->name : h->host, h->type, h->host, h->port);
+                break;
+            }
+        LVITEMW it; ZeroMemory(&it, sizeof(it));
+        it.mask = LVIF_TEXT; it.iItem = k; it.pszText = t;
+        ListView_InsertItem(lv, &it);
+    }
+    if (select >= 0 && select < c->chainN) ListView_SetItemState(lv, select, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+    wchar_t n[32]; _snwprintf_s(n, 32, _TRUNCATE, T(S_CHAIN_COUNT), c->chainN, PB_MAX_HOPS);
+    SetDlgItemTextW(dlg, IDC_CH_COUNT, n);
+}
+
+INT_PTR CALLBACK ChainEditDlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
+{
+    switch (msg)
+    {
+    case WM_INITDIALOG:
+    {
+        SetWindowLongPtrW(dlg, GWLP_USERDATA, (LONG_PTR)lp);
+        PBConfig* c = (PBConfig*)lp;
+        SetWindowTextW(dlg, T(S_DLG_CHAIN));
+        SetDlgItemTextW(dlg, IDC_CH_L_NAME, T(S_L_NAME));
+        SetDlgItemTextW(dlg, IDC_CH_G_LIST, T(S_G_CHAIN));
+        SetDlgItemTextW(dlg, IDC_CH_ADD,    T(S_BTN_ADD));
+        SetDlgItemTextW(dlg, IDC_CH_UP,     T(S_BTN_UP));
+        SetDlgItemTextW(dlg, IDC_CH_DOWN,   T(S_BTN_DOWN));
+        SetDlgItemTextW(dlg, IDC_CH_REMOVE, T(S_BTN_REMOVE));
+        SetDlgItemTextW(dlg, IDOK,          T(S_BTN_OK));
+        SetDlgItemTextW(dlg, IDCANCEL,      T(S_BTN_CANCEL));
+        SetDlgItemTextW(dlg, IDC_CH_NAME,   c->name);
+        HWND pick = GetDlgItem(dlg, IDC_CH_PICK);
+        for (int i = 0; i < g_profile.cfgCount; i++)      // only plain proxies can be a hop, never a chain
+        {
+            const PBConfig* h = &g_profile.cfg[i];
+            if (PB_IS_CHAIN(h)) continue;
+            wchar_t t[360];
+            _snwprintf_s(t, 360, _TRUNCATE, L"%s  %s  %s:%s", h->name[0] ? h->name : h->host, h->type, h->host, h->port);
+            SendMessageW(pick, CB_SETITEMDATA, SendMessageW(pick, CB_ADDSTRING, 0, (LPARAM)t), h->storedId);
+        }
+        SendMessageW(pick, CB_SETCURSEL, 0, 0);
+        HWND lv = GetDlgItem(dlg, IDC_CH_LIST);
+        DarkListView(lv, 0);
+        LVCOLUMNW col; col.mask = LVCF_WIDTH; col.cx = 320;
+        ListView_InsertColumn(lv, 0, &col);
+        ChainRefresh(dlg, c, c->chainN ? 0 : -1);
+        InitDarkMode(dlg);
+        return TRUE;
+    }
+    PB_DARK_CTLCOLORS;
+    case WM_COMMAND:
+    {
+        PBConfig* c = (PBConfig*)GetWindowLongPtrW(dlg, GWLP_USERDATA);
+        HWND lv = GetDlgItem(dlg, IDC_CH_LIST);
+        int sel = ListView_GetNextItem(lv, -1, LVNI_SELECTED);
+        switch (LOWORD(wp))
+        {
+        case IDC_CH_ADD:
+        {
+            HWND pick = GetDlgItem(dlg, IDC_CH_PICK);
+            int ps = (int)SendMessageW(pick, CB_GETCURSEL, 0, 0);
+            if (ps < 0 || c->chainN >= PB_MAX_HOPS) return TRUE;
+            c->chain[c->chainN++] = (UINT32)SendMessageW(pick, CB_GETITEMDATA, ps, 0);
+            ChainRefresh(dlg, c, c->chainN - 1);
+            return TRUE;
+        }
+        case IDC_CH_REMOVE:
+            if (sel < 0 || sel >= c->chainN) return TRUE;
+            for (int k = sel; k < c->chainN - 1; k++) c->chain[k] = c->chain[k + 1];
+            c->chainN--;
+            ChainRefresh(dlg, c, sel < c->chainN ? sel : c->chainN - 1);
+            return TRUE;
+        case IDC_CH_UP: case IDC_CH_DOWN:
+        {
+            int to = sel + (LOWORD(wp) == IDC_CH_UP ? -1 : 1);
+            if (sel < 0 || to < 0 || to >= c->chainN) return TRUE;
+            UINT32 t = c->chain[sel]; c->chain[sel] = c->chain[to]; c->chain[to] = t;
+            ChainRefresh(dlg, c, to);
+            return TRUE;
+        }
+        case IDOK:
+            if (c->chainN < 2 || c->chainN > PB_MAX_HOPS) { MessageBoxW(dlg, T(S_ERR_CHAIN), APP_TITLE, MB_OK | MB_ICONWARNING); return TRUE; }
+            GetDlgItemTextW(dlg, IDC_CH_NAME, c->name, 128);
+            if (!c->name[0]) lstrcpynW(c->name, L"Proxy Chain", 128);
+            lstrcpynW(c->type, L"CHAIN", 16);
+            c->host[0] = c->port[0] = c->user[0] = c->pass[0] = 0;
+            EndDialog(dlg, 1);
+            return TRUE;
+        case IDCANCEL: EndDialog(dlg, 0); return TRUE;
+        }
+        return FALSE;
+    }
     }
     return FALSE;
 }
@@ -288,6 +400,57 @@ INT_PTR CALLBACK CheckerDlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
     return FALSE;
 }
 
+// How many chains use this proxy, and taking a proxy out of them (a chain left with fewer than 2 proxies goes too).
+static int ChainsUsing(UINT32 id)
+{
+    int n = 0;
+    for (int i = 0; i < g_profile.cfgCount; i++)
+    {
+        const PBConfig* c = &g_profile.cfg[i];
+        if (!PB_IS_CHAIN(c)) continue;
+        for (int k = 0; k < c->chainN; k++) if (c->chain[k] == id) { n++; break; }
+    }
+    return n;
+}
+// Proxy rules that go direct once this proxy is deleted: they use it, or a chain deleted with it (fewer than 2 proxies
+// left), or they are on "Default" and it is the last server.
+static int RulesGoingDirect(UINT32 id)
+{
+    int n = 0;
+    for (int i = 0; i < g_profile.ruleCount; i++)
+    {
+        const PBRule* r = &g_profile.rule[i];
+        if (_wcsicmp(r->action, L"PROXY")) continue;
+        if (r->cfgStoredId == 0) { n += g_profile.cfgCount == 1; continue; }
+        for (int j = 0; j < g_profile.cfgCount; j++)
+        {
+            const PBConfig* c = &g_profile.cfg[j];
+            if (c->storedId != r->cfgStoredId) continue;
+            int left = 0;
+            if (PB_IS_CHAIN(c)) for (int k = 0; k < c->chainN; k++) left += c->chain[k] != id;
+            n += c->storedId == id || (PB_IS_CHAIN(c) && left < 2);
+            break;
+        }
+    }
+    return n;
+}
+static void DropFromChains(UINT32 id)
+{
+    for (int j = g_profile.cfgCount - 1; j >= 0; j--)   // backwards: a deleted chain shifts only the entries after it
+    {
+        PBConfig* c = &g_profile.cfg[j];
+        if (!PB_IS_CHAIN(c)) continue;
+        int w = 0;
+        for (int k = 0; k < c->chainN; k++) if (c->chain[k] != id) c->chain[w++] = c->chain[k];
+        if (w == c->chainN) continue;
+        c->chainN = w;
+        if (w >= 2) { EngineEditCfg(c); continue; }
+        g_api.DeleteProxyConfig(c->nativeId);
+        for (int i = j; i < g_profile.cfgCount - 1; i++) g_profile.cfg[i] = g_profile.cfg[i + 1];
+        g_profile.cfgCount--;
+    }
+}
+
 INT_PTR CALLBACK ServersDlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg)
@@ -298,6 +461,8 @@ INT_PTR CALLBACK ServersDlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         SetDlgItemTextW(dlg, IDC_SV_EDIT,   T(S_BTN_EDITDOTS));
         SetDlgItemTextW(dlg, IDC_SV_REMOVE, T(S_BTN_REMOVE));
         SetDlgItemTextW(dlg, IDC_SV_CHECK,  T(S_BTN_CHECK));
+        SetDlgItemTextW(dlg, IDC_SV_DEFAULT, T(S_BTN_SETDEFAULT));
+        SetDlgItemTextW(dlg, IDC_SV_ADDCHAIN, T(S_BTN_ADDCHAIN));
         SetDlgItemTextW(dlg, IDCANCEL,      T(S_BTN_CLOSE));
         InitDarkMode(dlg);
         InitServerList(GetDlgItem(dlg, IDC_SV_LIST));
@@ -327,10 +492,8 @@ INT_PTR CALLBACK ServersDlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
             c.sendDomain = 1;   // default: let the proxy resolve DNS
             if (DialogBoxParamW(g_hInst, MAKEINTRESOURCEW(IDD_SERVER), dlg, ServerEditDlgProc, (LPARAM)&c) == 1)
             {
-                char h[256], u[256], p[256]; W2Ux(c.host, h, sizeof(h)); W2Ux(c.user, u, sizeof(u)); W2Ux(c.pass, p, sizeof(p));
-                UINT32 id = g_api.AddProxyConfig((_wcsicmp(c.type, L"HTTP") == 0) ? PB_PROXY_HTTP : PB_PROXY_SOCKS5,
-                                                 h, (unsigned short)_wtoi(c.port), u, p, c.sendDomain ? TRUE : FALSE);
-                if (id > 0) { c.nativeId = id; c.storedId = PB_AllocConfigId(&g_profile); g_profile.cfg[g_profile.cfgCount++] = c; SaveActive(); RefreshServerList(lv); }
+                UINT32 id = EngineAddCfg(&c);
+                if (id > 0) { c.nativeId = id; c.storedId = PB_AllocConfigId(&g_profile); g_profile.cfg[g_profile.cfgCount++] = c; ResyncDefaultRules(); SaveActive(); RefreshServerList(lv); }
                 else MessageBoxW(dlg, T(S_ERR_ADDCFG), APP_TITLE, MB_OK | MB_ICONERROR);
             }
             return TRUE;
@@ -340,12 +503,11 @@ INT_PTR CALLBACK ServersDlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
             int sel = ListView_GetNextItem(lv, -1, LVNI_SELECTED);
             if (sel < 0 || sel >= g_profile.cfgCount) return TRUE;
             PBConfig c = g_profile.cfg[sel];
-            if (DialogBoxParamW(g_hInst, MAKEINTRESOURCEW(IDD_SERVER), dlg, ServerEditDlgProc, (LPARAM)&c) == 1)
+            BOOL chain = PB_IS_CHAIN(&c);
+            if (DialogBoxParamW(g_hInst, MAKEINTRESOURCEW(chain ? IDD_CHAIN : IDD_SERVER), dlg, chain ? ChainEditDlgProc : ServerEditDlgProc, (LPARAM)&c) == 1)
             {
                 g_profile.cfg[sel] = c;
-                char h[256], u[256], p[256]; W2Ux(c.host, h, sizeof(h)); W2Ux(c.user, u, sizeof(u)); W2Ux(c.pass, p, sizeof(p));
-                g_api.EditProxyConfig(c.nativeId, (_wcsicmp(c.type, L"HTTP") == 0) ? PB_PROXY_HTTP : PB_PROXY_SOCKS5,
-                                      h, (unsigned short)_wtoi(c.port), u, p, c.sendDomain ? TRUE : FALSE);
+                EngineEditCfg(&c);
                 SaveActive(); RefreshServerList(lv);
                 ListView_SetItemState(lv, sel, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
             }
@@ -355,17 +517,56 @@ INT_PTR CALLBACK ServersDlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         {
             int sel = ListView_GetNextItem(lv, -1, LVNI_SELECTED);
             if (sel < 0 || sel >= g_profile.cfgCount) return TRUE;
+            if (PB_IS_CHAIN(&g_profile.cfg[sel])) { MessageBoxW(dlg, T(S_CHAIN_NOTEST), APP_TITLE, MB_OK | MB_ICONINFORMATION); return TRUE; }
             DialogBoxParamW(g_hInst, MAKEINTRESOURCEW(IDD_CHECKER), dlg, CheckerDlgProc,
                             (LPARAM)(UINT_PTR)g_profile.cfg[sel].nativeId);
+            return TRUE;
+        }
+        case IDC_SV_ADDCHAIN:
+        {
+            int plain = 0;
+            for (int i = 0; i < g_profile.cfgCount; i++) if (!PB_IS_CHAIN(&g_profile.cfg[i])) plain++;
+            if (plain < 2) { MessageBoxW(dlg, T(S_CHAIN_NEEDPROXY), APP_TITLE, MB_OK | MB_ICONINFORMATION); return TRUE; }
+            if (g_profile.cfgCount >= PB_MAX_CFG) { MessageBoxW(dlg, L"Config limit reached.", APP_TITLE, MB_OK); return TRUE; }
+            PBConfig c; ZeroMemory(&c, sizeof(c));
+            lstrcpynW(c.name, L"Proxy Chain", 128); lstrcpynW(c.type, L"CHAIN", 16);
+            if (DialogBoxParamW(g_hInst, MAKEINTRESOURCEW(IDD_CHAIN), dlg, ChainEditDlgProc, (LPARAM)&c) == 1)
+            {
+                UINT32 id = EngineAddCfg(&c);
+                if (id > 0) { c.nativeId = id; c.storedId = PB_AllocConfigId(&g_profile); g_profile.cfg[g_profile.cfgCount++] = c; SaveActive(); RefreshServerList(lv); }
+                else MessageBoxW(dlg, T(S_ERR_ADDCFG), APP_TITLE, MB_OK | MB_ICONERROR);
+            }
+            return TRUE;
+        }
+        case IDC_SV_DEFAULT:
+        {
+            int sel = ListView_GetNextItem(lv, -1, LVNI_SELECTED);
+            if (sel < 0 || sel >= g_profile.cfgCount) return TRUE;
+            if (g_profile.cfg[sel].storedId != EffectiveDefaultCfg()) { g_profile.defaultCfgId = g_profile.cfg[sel].storedId; ResyncDefaultRules(); }
+            else g_profile.defaultCfgId = g_profile.cfg[sel].storedId;   // pins the first server, so a later reorder does not move it
+            SaveActive(); RefreshServerList(lv); ListView_SetItemState(lv, sel, LVIS_SELECTED, LVIS_SELECTED);
             return TRUE;
         }
         case IDC_SV_REMOVE:
         {
             int sel = ListView_GetNextItem(lv, -1, LVNI_SELECTED);
             if (sel < 0 || sel >= g_profile.cfgCount) return TRUE;
+            UINT32 gone = g_profile.cfg[sel].storedId;
+            int inChains = PB_IS_CHAIN(&g_profile.cfg[sel]) ? 0 : ChainsUsing(gone), direct = RulesGoingDirect(gone);
+            if (inChains || direct)
+            {
+                wchar_t a[300] = L"", b[300] = L"", q[700];
+                if (direct)   _snwprintf_s(a, 300, _TRUNCATE, T(S_CFG_REMOVE_RULES), direct);
+                if (inChains) _snwprintf_s(b, 300, _TRUNCATE, T(S_CHAIN_REMOVE_Q), inChains);
+                _snwprintf_s(q, 700, _TRUNCATE, L"%s%s%s%s%s", a, direct ? L"\n\n" : L"", b, inChains ? L"\n\n" : L"", T(S_CONTINUE_Q));
+                if (MessageBoxW(dlg, q, APP_TITLE, MB_YESNO | MB_ICONQUESTION) != IDYES) return TRUE;
+            }
             g_api.DeleteProxyConfig(g_profile.cfg[sel].nativeId);
+            if (gone == g_profile.defaultCfgId) g_profile.defaultCfgId = 0;   // the first server takes over
             for (int i = sel; i < g_profile.cfgCount - 1; i++) g_profile.cfg[i] = g_profile.cfg[i + 1];
             g_profile.cfgCount--;
+            if (inChains) DropFromChains(gone);
+            ResyncDefaultRules();
             SaveActive(); RefreshServerList(lv);
             return TRUE;
         }
@@ -400,9 +601,13 @@ static void RuleProxyLabel(const PBRule* r, wchar_t* cfg, int cch)
     if (_wcsicmp(r->action, L"PROXY") == 0)
     {
         const PBConfig* c = NULL;
+        UINT32 want = r->cfgStoredId ? r->cfgStoredId : EffectiveDefaultCfg();   // 0 = follows the default
         for (int k = 0; k < g_profile.cfgCount; k++)
-            if (g_profile.cfg[k].storedId == r->cfgStoredId) { c = &g_profile.cfg[k]; break; }
-        if (c) _snwprintf_s(cfg, cch, _TRUNCATE, L"%s  %s  %s:%s", c->name[0] ? c->name : c->type, c->type, c->host, c->port);
+            if (g_profile.cfg[k].storedId == want) { c = &g_profile.cfg[k]; break; }
+        wchar_t pre[32] = L"";
+        if (!r->cfgStoredId) _snwprintf_s(pre, 32, _TRUNCATE, L"%s: ", T(S_DEFAULT));
+        wchar_t where[300]; if (c) CfgSummary(c, where, 300);
+        if (c) _snwprintf_s(cfg, cch, _TRUNCATE, L"%s%s  %s  %s", pre, c->name[0] ? c->name : c->type, c->type, where);
         else   _snwprintf_s(cfg, cch, _TRUNCATE, L"#%u (missing)", r->cfgStoredId);
         cfg[cch - 1] = 0;
     }
@@ -933,11 +1138,21 @@ INT_PTR CALLBACK RuleEditDlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         HWND ac = GetDlgItem(dlg, IDC_RE_ACTION);
         SendMessageW(ac, CB_SETITEMDATA, SendMessageW(ac, CB_ADDSTRING, 0, (LPARAM)L"Direct"), 0);
         SendMessageW(ac, CB_SETITEMDATA, SendMessageW(ac, CB_ADDSTRING, 0, (LPARAM)L"Block"),  0);
+        if (g_profile.cfgCount > 0)   // follows the default server, stored as ProxyConfigId 0
+        {
+            wchar_t dl[320], nm[160] = L"";
+            UINT32 def = EffectiveDefaultCfg();
+            for (int i = 0; i < g_profile.cfgCount; i++)
+                if (g_profile.cfg[i].storedId == def) { lstrcpynW(nm, g_profile.cfg[i].name[0] ? g_profile.cfg[i].name : g_profile.cfg[i].host, 160); break; }
+            _snwprintf_s(dl, 320, _TRUNCATE, L"%s (%s)", T(S_DEFAULT), nm);
+            SendMessageW(ac, CB_SETITEMDATA, SendMessageW(ac, CB_ADDSTRING, 0, (LPARAM)dl), 0);
+        }
         for (int i = 0; i < g_profile.cfgCount; i++)
         {
             PBConfig* c = &g_profile.cfg[i];
-            wchar_t label[320];
-            _snwprintf_s(label, 320, _TRUNCATE, L"%s  %s  %s:%s", c->name[0] ? c->name : c->type, c->type, c->host, c->port);
+            wchar_t label[320], where[300];
+            CfgSummary(c, where, 300);
+            _snwprintf_s(label, 320, _TRUNCATE, L"%s  %s  %s", c->name[0] ? c->name : c->type, c->type, where);
             label[319] = 0;
             LRESULT idx = SendMessageW(ac, CB_ADDSTRING, 0, (LPARAM)label);
             SendMessageW(ac, CB_SETITEMDATA, idx, c->storedId);

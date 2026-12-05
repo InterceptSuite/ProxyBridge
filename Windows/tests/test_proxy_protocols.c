@@ -72,6 +72,55 @@ static DWORD WINAPI server_thread(LPVOID p)
     closesocket(c); return 0;
 }
 
+/* A two proxy chain on ONE connection (issue #202): hop 1 is a SOCKS5 server (user/password), asked to connect to hop 2;
+   from then on the same connection talks to hop 2, an HTTP proxy, which is asked for the real destination. */
+typedef struct {
+    SOCKET listener; HANDLE thread;
+    char user[64], pass[64];
+    BYTE req[32]; int req_len;          /* the SOCKS5 CONNECT aimed at hop 2 */
+    char http_req[1024];                /* the HTTP CONNECT aimed at the destination */
+} Chain;
+static DWORD WINAPI chain_thread(LPVOID p)
+{
+    Chain* ch = (Chain*)p;
+    SOCKET c = accept(ch->listener, NULL, NULL);
+    if (c == INVALID_SOCKET) return 0;
+    DWORD to = 3000; setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, (char*)&to, sizeof to);
+    BYTE b[300];
+    if (!rx(c, b, 2) || !rx(c, b + 2, b[1])) { closesocket(c); return 0; }          /* greeting */
+    BYTE sel[2] = { 5, 2 }; send(c, (char*)sel, 2, 0);                               /* ask for user/password */
+    if (!rx(c, b, 2)) { closesocket(c); return 0; }
+    int ul = b[1]; if (!rx(c, b + 2, ul + 1)) { closesocket(c); return 0; }
+    memcpy(ch->user, b + 2, ul); ch->user[ul] = 0;
+    int pl = b[2 + ul]; if (!rx(c, b + 3 + ul, pl)) { closesocket(c); return 0; }
+    memcpy(ch->pass, b + 3 + ul, pl); ch->pass[pl] = 0;
+    BYTE ar[2] = { 1, 0 }; send(c, (char*)ar, 2, 0);
+    if (!rx(c, ch->req, 10)) { closesocket(c); return 0; }                           /* CONNECT, IPv4 */
+    ch->req_len = 10;
+    BYTE ok[10] = { 5, 0, 0, 1, 0, 0, 0, 0, 0, 0 }; send(c, (char*)ok, 10, 0);
+    int n = 0;                                                                       /* now hop 2 speaks */
+    while (n < (int)sizeof(ch->http_req) - 1)
+    {
+        int r = recv(c, ch->http_req + n, 1, 0); if (r <= 0) break; n++; ch->http_req[n] = 0;
+        if (n >= 4 && !strcmp(ch->http_req + n - 4, "\r\n\r\n")) break;
+    }
+    const char* resp = "HTTP/1.1 200 Connection established\r\n\r\n"; send(c, resp, (int)strlen(resp), 0);
+    Sleep(20); closesocket(c); return 0;
+}
+static SOCKET chain_start(Chain* ch)
+{
+    memset(ch, 0, sizeof *ch);
+    ch->listener = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in a; memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    bind(ch->listener, (struct sockaddr*)&a, sizeof a); listen(ch->listener, 1);
+    int len = sizeof a; getsockname(ch->listener, (struct sockaddr*)&a, &len);
+    ch->thread = CreateThread(NULL, 0, chain_thread, ch, 0, NULL);
+    SOCKET c = socket(AF_INET, SOCK_STREAM, 0);
+    DWORD to = 3000; setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, (char*)&to, sizeof to);
+    connect(c, (struct sockaddr*)&a, sizeof a);
+    return c;
+}
+
 /* starts the fake server and returns a connected client socket */
 static SOCKET start(Srv* sv, Script* sc)
 {
@@ -178,6 +227,31 @@ int main(void)
     { BYTE r[10] = { 5, 7, 0, 1, 0, 0, 0, 0, 0, 0 };                     /* command not supported */
       Srv sv; memset(&sc, 0, sizeof sc); set_reply(&sc, r, 10);
       SOCKET c = start(&sv, &sc); struct sockaddr_in ra; memset(&ra, 0, sizeof ra); int rc = socks5_udp_associate_with_config(c, &ra, &none); finish(&sv, c); CHECK(rc == -1); }
+
+    /* ================= proxy chain on one connection ================= */
+    dns_cache_init();
+    { PROXY_CONFIG hop1; memset(&hop1, 0, sizeof hop1); hop1.type = PROXY_TYPE_SOCKS5; strcpy_s(hop1.host, sizeof hop1.host, "127.0.0.1"); hop1.port = 1;
+      strcpy_s(hop1.username, sizeof hop1.username, "alice"); strcpy_s(hop1.password, sizeof hop1.password, "s3cret");
+      PROXY_CONFIG hop2; memset(&hop2, 0, sizeof hop2); hop2.type = PROXY_TYPE_HTTP; strcpy_s(hop2.host, sizeof hop2.host, "10.9.8.7"); hop2.port = 3128;
+      hop2.resolved_ip = ip4("10.9.8.7"); hop2.send_domain_to_proxy = TRUE;
+      dns_cache_store(hop2.resolved_ip, "proxy2.corp");      /* a cached name for hop 2 must NOT be sent to hop 1 */
+      PROXY_CONFIG* hops[MAX_CHAIN_HOPS] = { &hop1, &hop2 };
+      Chain ch; SOCKET c = chain_start(&ch); int failed = 0;
+      int rt = chain_tunnel(c, hops, 2, &failed);
+      int rf = (rt == 0) ? http_connect(c, ip4("1.2.3.4"), 443, &hop2) : -1;           /* the last hop gets the real destination */
+      closesocket(c); WaitForSingleObject(ch.thread, 8000); CloseHandle(ch.thread); closesocket(ch.listener);
+      CHECK(rt == 0 && rf == 0);
+      CHECK(!strcmp(ch.user, "alice") && !strcmp(ch.pass, "s3cret"));                   /* hop 1 used its own login */
+      CHECK(ch.req_len == 10 && ch.req[1] == 1 && ch.req[3] == 1 && !memcmp(ch.req + 4, &hop2.resolved_ip, 4)
+            && ch.req[8] == (3128 >> 8) && ch.req[9] == (3128 & 0xFF));                 /* hop 1 was asked for hop 2 (by IP), not for the destination */
+      CHECK(strncmp(ch.http_req, "CONNECT 1.2.3.4:443 HTTP/1.1\r\n", 30) == 0);        /* hop 2 was asked for the destination */
+      /* a hop that does not answer: the failing hop is reported, nothing is sent around it */
+      Srv sv; memset(&sc, 0, sizeof sc); sc.close_at = 1;
+      c = start(&sv, &sc);
+      CHECK(chain_tunnel(c, hops, 2, &failed) == -1 && failed == 1);
+      finish(&sv, c);
+      /* one proxy is no chain: nothing to tunnel, nothing sent */
+      CHECK(chain_tunnel(INVALID_SOCKET, hops, 1, &failed) == 0); }
 
     /* ================= HTTP CONNECT ================= */
     dns_cache_init();
