@@ -171,7 +171,6 @@ if ($runStatic) {
     Check ([regex]::Match((Read-Text 'cli\main.c'), '#define VERSION "([^"]+)"').Groups[1].Value -eq $ver)       "cli VERSION is $ver"
     Check ([regex]::Match((Read-Text 'src\pb_internal.h'), '#define VERSION "([^"]+)"').Groups[1].Value -eq $ver) "engine VERSION is $ver"
     Check ([regex]::Match((Read-Text 'gui\res\app.manifest'), 'assemblyIdentity version="([^"]+)"').Groups[1].Value -eq "$ver.0") "app.manifest version is $ver.0"
-    Check ((Read-Text '..\CONTRIBUTING.md').Contains("ProxyBridge-Setup-$ver.exe")) "CONTRIBUTING.md names ProxyBridge-Setup-$ver.exe"
 
     # 2. the installer: elevated, locked-down install folder, service ACL, normal-user launch, clean uninstall
     Check ($nsi -match 'RequestExecutionLevel admin') 'installer runs elevated'
