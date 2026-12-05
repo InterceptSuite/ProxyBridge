@@ -173,7 +173,8 @@ static void emit_connection(uint32_t pid, const char *comm, int family, const ui
     if (nh >= 0)
         pb_core_route_desc(hops, nh, info, sizeof info);
     else
-        snprintf(info, sizeof info, "%s", action == PB_ACT_PROXY ? "PROXY" : action == PB_ACT_BLOCK ? "BLOCK" : "DIRECT");
+        snprintf(info, sizeof info, "%s", action == PB_ACT_PROXY ? "PROXY" : action == PB_ACT_BLOCK ? "BLOCK" :
+                                         action == PB_ACT_NORULE ? "DIRECT (no rule)" : "DIRECT");
     sanitize(dest);
     pthread_mutex_lock(&cb_lock);
     if (G.conn_cb) G.conn_cb(name, pid, dest, port, info);
@@ -397,6 +398,7 @@ void pb_core_decide(const struct pb_orig *o, struct pb_decision *out)
     if (!(o->exe_ino && pb_bpf_exe_path(o->exe_dev, o->exe_ino, path, sizeof path)) && !exe_path_of_pid(o->pid, path, sizeof path)) path[0] = 0;
     out->action = PB_ACT_DIRECT;
     out->proxy_id = 0;
+    out->norule = true;
 
     if (atomic_load(&G.paused)) return;
     pthread_rwlock_rdlock(&G.lock);
@@ -417,6 +419,7 @@ void pb_core_decide(const struct pb_orig *o, struct pb_decision *out)
         }
         if (idx >= 0) {
             const struct pb_rule *r = &G.rules[idx];
+            out->norule = false;
             if (r->action != RULE_ACTION_PROXY) {
                 out->action = r->action == RULE_ACTION_BLOCK ? PB_ACT_BLOCK : PB_ACT_DIRECT;
             } else {

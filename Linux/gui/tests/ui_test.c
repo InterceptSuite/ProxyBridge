@@ -1141,7 +1141,7 @@ static void fill_flt(GtkWidget *d, gpointer arg)
     set_combo(d, "flt_mode", !strcmp(f->mode, "Exclude") ? 1 : 0);
     set_text(d, "flt_process", f->proc); set_text(d, "flt_ip", f->ip); set_text(d, "flt_port", f->port);
     set_combo(d, "flt_proto", !strcmp(f->proto, "TCP") ? 1 : !strcmp(f->proto, "UDP") ? 2 : 0);
-    set_combo(d, "flt_action", !strcmp(f->action, "Direct") ? 1 : !strcmp(f->action, "Proxy") ? 2 : !strcmp(f->action, "Blocked") ? 3 : 0);
+    set_combo(d, "flt_action", !strcmp(f->action, "Direct") ? 1 : !strcmp(f->action, "Direct (no rule)") ? 2 : !strcmp(f->action, "Proxy") ? 3 : !strcmp(f->action, "Blocked") ? 4 : 0);
 }
 
 static FltForm *ff(const char *mode, const char *proc, const char *ip, const char *port, const char *proto, const char *action)

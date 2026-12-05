@@ -119,6 +119,15 @@ static void test_gui_fields(void)
     pbp_free(&p);
     pbp_free(&q);
 
+    // #315: a "Direct (no rule)" filter must load as itself, not fall back to All (an Exclude-All hides every line)
+    CHECK(parse("{ \"LogFilters\": [ { \"Mode\": \"Exclude\", \"Action\": \"direct (NO RULE)\" } ] }", &p, err) == 0);
+    CHECK(p.nfilters == 1 && !strcmp(p.filters[0].action, "Direct (no rule)"));
+    json = pbp_serialize(&p);
+    CHECK(json && pbp_parse(json, strlen(json), &q, err, sizeof err) == 0 && q.nfilters == 1 && !strcmp(q.filters[0].action, "Direct (no rule)"));
+    free(json);
+    pbp_free(&p);
+    pbp_free(&q);
+
     // the zoom must stay in range, whatever the file says
     const char *zooms[] = { "59", "301", "0", "-5", "\"abc\"", "99999999999", "true" };
     for (size_t i = 0; i < sizeof zooms / sizeof *zooms; i++) {
@@ -182,6 +191,15 @@ static void test_filters(void)
     CHECK(pbp_filters_pass(pa, 1, "x", "1.1.1.1", "443", "TCP", "Blocked"));
     CHECK(pbp_filters_pass(pa, 1, "x", "1.1.1.1", "443", "UDP", "Direct"));
     CHECK(pbp_filters_pass(pa, 1, "x", "1.1.1.1", "4433", "UDP", "Blocked"));
+    // #315: hide the traffic no rule matched, keep what the rules did
+    struct pbp_filter nr[] = { flt(true, "", "", "", "All", "Direct (no rule)") };
+    CHECK(!pbp_filters_pass(nr, 1, "avahi", "1.1.1.1", "5353", "UDP", "Direct (no rule)"));
+    CHECK(pbp_filters_pass(nr, 1, "curl", "1.1.1.1", "80", "TCP", "Direct"));                 // a DIRECT rule still shows
+    CHECK(pbp_filters_pass(nr, 1, "curl", "1.1.1.1", "80", "TCP", "Proxy"));
+    struct pbp_filter dr[] = { flt(true, "", "", "", "All", "Direct") };
+    CHECK(!pbp_filters_pass(dr, 1, "x", "1.1.1.1", "80", "TCP", "Direct (no rule)"));           // "Direct" covers both kinds
+    CHECK(!pbp_filters_pass(dr, 1, "x", "1.1.1.1", "80", "TCP", "Direct"));
+    CHECK(pbp_filters_pass(dr, 1, "x", "1.1.1.1", "80", "TCP", "Proxy"));
     struct pbp_filter all[] = { flt(true, "All", "all", "ALL", "all", "ALL") };
     CHECK(!pbp_filters_pass(all, 1, "anything", "9.9.9.9", "1", "UDP", "Direct"));              // the literal word All matches anything
     CHECK(pbp_filters_pass(ex, 1, NULL, NULL, NULL, NULL, NULL));                                // missing fields do not crash

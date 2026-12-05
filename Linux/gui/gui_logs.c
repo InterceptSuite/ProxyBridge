@@ -206,7 +206,8 @@ void gui_log(const char *format, ...) {
 void lib_connection_callback_ex(const char *process_name, uint32_t pid, const char *dest_ip, uint16_t dest_port, const char *protocol,
                                 const char *proxy_info) {
     const char *info = proxy_info ? proxy_info : "";
-    const char *action = strcmp(info, "DIRECT") == 0 ? "Direct" : strcmp(info, "BLOCK") == 0 ? "Blocked" : "Proxy";
+    const char *action = strcmp(info, "DIRECT") == 0 ? "Direct" : strcmp(info, "DIRECT (no rule)") == 0 ? "Direct (no rule)"
+                       : strcmp(info, "BLOCK") == 0 ? "Blocked" : "Proxy";
     char port[8];
     snprintf(port, sizeof port, "%u", dest_port);
     pthread_mutex_lock(&filter_mu);

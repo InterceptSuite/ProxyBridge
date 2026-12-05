@@ -51,6 +51,9 @@ connects 198.51.100.50 80 6; connects 198.51.100.51 80 4; connects 198.51.100.52
 [ "$(lines '198.51.100.50:80 via SOCKS5')" = 1 ] && ok "6 proxied connections: one line (not two per connection)" || bad "proxied: $(lines '198.51.100.50:80 via')"
 [ "$(lines '198.51.100.51:80 via BLOCK')" = 1 ] && ok "4 blocked connections: one line" || bad "blocked: $(lines '198.51.100.51:80 via')"
 [ "$(lines '198.51.100.52:80 via DIRECT')" = 1 ] && ok "4 direct connections: one line" || bad "direct: $(lines '198.51.100.52:80 via')"
+connects 198.51.100.53 80 1; settle
+[ "$(lines '198.51.100.53:80 via DIRECT (no rule)')" = 1 ] && ok "no rule matched: logged as DIRECT (no rule)" || bad "no rule: $(grep '198.51.100.53' "$WORK/pb.out")"
+[ "$(lines '198.51.100.52:80 via DIRECT (no rule)')" = 0 ] && ok "a DIRECT rule is not logged as no rule" || bad "direct rule logged as no rule"
 connects 198.51.100.61 80 5; settle
 [ "$(lines '198.51.100.61:80 via SOCKS5')" = 1 ] && ok "decided by the relay (long host list), process already gone: one proxied line" || bad "slow path: $(grep '198.51.100.61' "$WORK/pb.out")"
 udp_sends 198.51.100.80 5300 8; settle

@@ -762,6 +762,7 @@ static void tcp_job_run(struct job *j)
     struct pb_orig *o = &j->o;
     int cfd = j->fd, up = -1, action = o->action;
     uint32_t pid = o->proxy_id;
+    bool norule = false;
     int64_t dl = now_ms() + (int64_t)R.cfg.handshake_timeout_s * 1000;
     char dst[80], err[1024] = "", desc[300];
     uint8_t left[HDR_MAX];
@@ -771,12 +772,12 @@ static void tcp_job_run(struct job *j)
     if (action == PB_ACT_DECIDE) {
         struct pb_decision d;
         pb_core_decide(o, &d);
-        action = d.action; pid = d.proxy_id;
+        action = d.action; pid = d.proxy_id; norule = d.norule;
         o->proxy_id = pid;                  // the connection log names the proxy the rule chose, not the default
     }
     if (action == PB_ACT_PROXY && pb_core_is_proxy_process(o->pid, pid)) action = PB_ACT_DIRECT;     // a local proxy must not loop through itself
     if (action == PB_ACT_DIRECT) {
-        pb_core_flow_event(o, PB_ACT_DIRECT);
+        pb_core_flow_event(o, norule ? PB_ACT_NORULE : PB_ACT_DIRECT);
         struct sockaddr_storage ss;
         socklen_t sl = orig_to_sa(o, &ss);
         int eno = 0;
@@ -1410,6 +1411,7 @@ static void udp_dgram(const struct sockaddr_in *cli, uint32_t flow_be, const uin
         if (!keep) {
             int act = o.action;
             uint32_t pid = o.proxy_id;
+            bool norule = false;
             if (!pb_core_udp_sender_ok(&o, ntohs(cli->sin_port))) {
                 udp_droplog("datagram from a process other than the flow's");
                 act = PB_ACT_BLOCK;
@@ -1418,6 +1420,7 @@ static void udp_dgram(const struct sockaddr_in *cli, uint32_t flow_be, const uin
                 pb_core_decide(&o, &d);
                 act = d.action;
                 pid = d.proxy_id;
+                norule = d.norule;
             }
             if (act == PB_ACT_PROXY) {
                 struct pb_proxy px;
@@ -1432,7 +1435,7 @@ static void udp_dgram(const struct sockaddr_in *cli, uint32_t flow_be, const uin
                 act = PB_ACT_BLOCK;
             }
             o.proxy_id = pid;                   // the connection log names the proxy the rule chose, not the default
-            pb_core_flow_event(&o, act);
+            pb_core_flow_event(&o, norule && act == PB_ACT_DIRECT ? PB_ACT_NORULE : act);
             e->action = act;
             e->pid = pid;
             e->sid = 0;

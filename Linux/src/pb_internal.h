@@ -15,6 +15,7 @@
 #define PB_ACT_DIRECT  1
 #define PB_ACT_BLOCK   2
 #define PB_ACT_DECIDE  3   // the kernel could not decide: the relay calls pb_core_decide()
+#define PB_ACT_NORULE  4   // log only: direct because no rule applies (#315), as opposed to a DIRECT rule
 
 // Original destination of a redirected flow; layout shared with proxybridge.bpf.c.
 struct pb_orig {
@@ -34,6 +35,7 @@ struct pb_orig {
 struct pb_decision {
     int      action;       // PB_ACT_PROXY, PB_ACT_DIRECT or PB_ACT_BLOCK
     uint32_t proxy_id;
+    bool     norule;       // DIRECT because no rule applies: logged as "DIRECT (no rule)"
 };
 
 struct pb_proxy {

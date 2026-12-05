@@ -560,7 +560,8 @@ int pbp_parse(const char *json, size_t len, struct pbp_profile *out, char *err, 
         x->ip = dup_or(jtext(o, "Ip"), "");
         x->port = dup_or(jtext(o, "Port"), "");
         x->protocol = strdup(proto && !strcasecmp(proto, "TCP") ? "TCP" : proto && !strcasecmp(proto, "UDP") ? "UDP" : "All");
-        x->action = strdup(act && !strcasecmp(act, "Direct") ? "Direct" : act && !strcasecmp(act, "Proxy") ? "Proxy" : act && !strcasecmp(act, "Blocked") ? "Blocked" : "All");
+        x->action = strdup(act && !strcasecmp(act, "Direct") ? "Direct" :
+                           act && !strcasecmp(act, "Direct (no rule)") ? "Direct (no rule)" : act && !strcasecmp(act, "Proxy") ? "Proxy" : act && !strcasecmp(act, "Blocked") ? "Blocked" : "All");
         free(mode); free(proto); free(act);
         if (!x->process || !x->ip || !x->port || !x->protocol || !x->action) { snprintf(err, errlen, "out of memory"); rc = -1; }
     }
@@ -920,7 +921,8 @@ static bool filter_hits(const struct pbp_filter *f, const char *proc, const char
 {
     return pat_ok(f->process, proc) && pat_ok(f->ip, ip) && pat_ok(f->port, port) &&
            (!f->protocol[0] || !strcasecmp(f->protocol, "All") || !strcasecmp(f->protocol, proto ? proto : "")) &&
-           (!f->action[0] || !strcasecmp(f->action, "All") || !strcasecmp(f->action, action ? action : ""));
+           (!f->action[0] || !strcasecmp(f->action, "All") || !strcasecmp(f->action, action ? action : "") ||
+            (!strcasecmp(f->action, "Direct") && action && !strncasecmp(action, "Direct", 6)));   // "Direct" covers "Direct (no rule)"
 }
 
 bool pbp_filters_pass(const struct pbp_filter *f, size_t n, const char *proc, const char *ip, const char *port, const char *proto, const char *action)

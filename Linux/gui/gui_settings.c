@@ -876,7 +876,7 @@ static bool filter_edit_dialog(GtkWindow *parent, struct pbp_filter *f) {
     gtk_container_set_border_width(GTK_CONTAINER(grid), 12);
     gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(d))), grid, TRUE, TRUE, 0);
     GtkWidget *mode = combo_new("Include", "Exclude", NULL), *proto = combo_new("All", "TCP", "UDP", NULL);
-    GtkWidget *action = combo_new("All", "Direct", "Proxy", "Blocked", NULL);
+    GtkWidget *action = combo_new("All", "Direct", "Direct (no rule)", "Proxy", "Blocked", NULL);
     GtkWidget *proc = gtk_entry_new(), *ip = gtk_entry_new(), *port = gtk_entry_new();
     gtk_entry_set_max_length(GTK_ENTRY(proc), 255);
     gtk_entry_set_max_length(GTK_ENTRY(ip), 63);
@@ -897,10 +897,10 @@ static bool filter_edit_dialog(GtkWindow *parent, struct pbp_filter *f) {
     gtk_entry_set_text(GTK_ENTRY(proc), f->process ? f->process : "");
     gtk_entry_set_text(GTK_ENTRY(ip), f->ip ? f->ip : "");
     gtk_entry_set_text(GTK_ENTRY(port), f->port ? f->port : "");
-    const char *protos[] = {"All", "TCP", "UDP"}, *actions[] = {"All", "Direct", "Proxy", "Blocked"};
+    const char *protos[] = {"All", "TCP", "UDP"}, *actions[] = {"All", "Direct", "Direct (no rule)", "Proxy", "Blocked"};
     int pi = 0, ai = 0;
     for (int i = 0; i < 3; i++) if (f->protocol && !strcasecmp(f->protocol, protos[i])) pi = i;
-    for (int i = 0; i < 4; i++) if (f->action && !strcasecmp(f->action, actions[i])) ai = i;
+    for (int i = 0; i < (int)G_N_ELEMENTS(actions); i++) if (f->action && !strcasecmp(f->action, actions[i])) ai = i;
     gtk_combo_box_set_active(GTK_COMBO_BOX(proto), pi);
     gtk_combo_box_set_active(GTK_COMBO_BOX(action), ai);
     gtk_widget_show_all(d);
