@@ -353,6 +353,16 @@ struct pbp_proxy *pbp_find_proxy(const struct pbp_profile *p, uint32_t id)
     return NULL;
 }
 
+void pbp_chain_ids(const struct pbp_profile *p, const struct pbp_proxy *chain, const uint32_t *ids, char *out, size_t n)
+{
+    size_t len = 0;
+    out[0] = 0;
+    for (int k = 0; k < chain->nhops && len < n; k++) {
+        const struct pbp_proxy *h = pbp_find_proxy(p, chain->hops[k]);
+        len += (size_t)snprintf(out + len, n - len, "%s%u", k ? "," : "", h ? ids[h - p->proxies] : 0);
+    }
+}
+
 static char *dup_or(char *s, const char *def)
 {
     if (s && *s) return s;
@@ -377,20 +387,32 @@ static int read_proxy(struct pbp_profile *p, const struct jv *o, size_t idx, cha
     char *type = jtext(o, "Type");
     long port = jnum(o, "Port", 0);
     x->host = jtext(o, "Host");
-    if (!x->host || !*x->host || port < 1 || port > 65535) {
-        free(type);
-        snprintf(err, errlen, "ProxyConfigs[%zu]: needs a Host and a Port between 1 and 65535", idx);
-        return -1;
-    }
-    x->port = (uint16_t)port;
-    if (type && (!strcasecmp(type, "socks5") || !strcasecmp(type, "socks"))) x->type = 1;
+    if (type && !strcasecmp(type, "chain")) x->type = 2;
+    else if (type && (!strcasecmp(type, "socks5") || !strcasecmp(type, "socks"))) x->type = 1;
     else if (type && (!strcasecmp(type, "http") || !strcasecmp(type, "https"))) x->type = 0;
     else {
-        snprintf(err, errlen, "ProxyConfigs[%zu]: unknown Type '%s' (use SOCKS5 or HTTP)", idx, type ? type : "");
+        snprintf(err, errlen, "ProxyConfigs[%zu]: unknown Type '%s' (use SOCKS5, HTTP or CHAIN)", idx, type ? type : "");
         free(type);
         return -1;
     }
     free(type);
+    if (x->type == 2) {                  // the Ids of its proxies, checked against the other proxies once all are read
+        const struct jv *h = jget(o, "Chain");
+        size_t n = h && h->t == J_ARR ? h->nk : 0;
+        for (size_t k = 0; k < n && k < PBP_MAX_HOPS; k++)
+            if (h->kid[k].t == J_NUM && h->kid[k].n >= 1 && h->kid[k].n <= 0x7FFFFFFF) x->hops[x->nhops++] = (uint32_t)h->kid[k].n;
+        free(x->host);
+        x->host = strdup("");
+        if (!x->host || n < 2 || n > PBP_MAX_HOPS || (size_t)x->nhops != n) {
+            snprintf(err, errlen, "ProxyConfigs[%zu]: a chain needs \"Chain\": a list of 2 to %d proxy Ids", idx, PBP_MAX_HOPS);
+            return -1;
+        }
+    } else if (!x->host || !*x->host || port < 1 || port > 65535) {
+        snprintf(err, errlen, "ProxyConfigs[%zu]: needs a Host and a Port between 1 and 65535", idx);
+        return -1;
+    } else {
+        x->port = (uint16_t)port;
+    }
 
     long id = jnum(o, "Id", 0);
     uint32_t want = id > 0 ? (uint32_t)id : 0;
@@ -542,6 +564,14 @@ int pbp_parse(const char *json, size_t len, struct pbp_profile *out, char *err, 
         free(mode); free(proto); free(act);
         if (!x->process || !x->ip || !x->port || !x->protocol || !x->action) { snprintf(err, errlen, "out of memory"); rc = -1; }
     }
+    for (size_t i = 0; rc == 0 && i < out->nproxies; i++)        // a chain goes through ordinary proxies of this profile
+        for (int k = 0; rc == 0 && k < out->proxies[i].nhops; k++) {
+            const struct pbp_proxy *h = pbp_find_proxy(out, out->proxies[i].hops[k]);
+            if (!h || h->type == 2) {
+                snprintf(err, errlen, "ProxyConfigs[%zu]: Chain Id %u is not a proxy (HTTP or SOCKS5) of this profile", i, out->proxies[i].hops[k]);
+                rc = -1;
+            }
+        }
     if (rc == 0 && out->default_proxy_id && !pbp_find_proxy(out, out->default_proxy_id)) {
         snprintf(err, errlen, "DefaultProxyId %u does not match any proxy", out->default_proxy_id);
         rc = -1;
@@ -632,11 +662,16 @@ char *pbp_serialize(const struct pbp_profile *p)
         sb_puts(&b, i ? ",\n    {\n" : "\n    {\n");
         sb_fmt(&b, "      \"Id\": %u,\n", x->id);
         sb_kv(&b, "      ", "Name", x->name, ",\n");
-        sb_kv(&b, "      ", "Type", x->type ? "SOCKS5" : "HTTP", ",\n");
+        sb_kv(&b, "      ", "Type", x->type == 2 ? "CHAIN" : x->type ? "SOCKS5" : "HTTP", ",\n");
         sb_kv(&b, "      ", "Host", x->host, ",\n");
-        sb_kv(&b, "      ", "Port", port, ",\n");
+        sb_kv(&b, "      ", "Port", x->type == 2 ? "" : port, ",\n");
         sb_kv(&b, "      ", "Username", x->user, ",\n");
         sb_kv(&b, "      ", "Password", x->pass, ",\n");
+        if (x->type == 2) {
+            sb_puts(&b, "      \"Chain\": [");
+            for (int k = 0; k < x->nhops; k++) sb_fmt(&b, k ? ", %u" : "%u", x->hops[k]);
+            sb_puts(&b, "],\n");
+        }
         sb_puts(&b, x->send_domain ? "      \"SendDomainToProxy\": true\n    }" : "      \"SendDomainToProxy\": false\n    }");
     }
     sb_puts(&b, p->nproxies ? "\n  ],\n" : "],\n");

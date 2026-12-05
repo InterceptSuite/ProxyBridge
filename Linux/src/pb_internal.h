@@ -45,6 +45,8 @@ struct pb_proxy {
     char      user[256];   // empty = no authentication
     char      pass[256];
     bool      send_domain; // send the host name the application resolved to the proxy (the proxy resolves DNS)
+    uint32_t  hops[PB_MAX_HOPS];   // PROXY_TYPE_CHAIN only: the proxy ids, first hop first; host is empty
+    int       nhops;
 };
 
 // ---- provided by the core ----
@@ -73,6 +75,11 @@ void pb_core_decide(const struct pb_orig *o, struct pb_decision *out);
 
 // Copy of the proxy with this id, or of the default proxy for id 0. 0 on success.
 int  pb_core_get_proxy(uint32_t id, struct pb_proxy *out);
+// The proxies a connection to proxy id (0 = default) goes through, first hop first: 1 for a plain proxy, 2+ for a chain.
+// 0 = a hop of the chain is gone, -1 = no proxy at all.
+int  pb_core_get_route(uint32_t id, struct pb_proxy hops[PB_MAX_HOPS]);
+// "SOCKS5 host:port", "HTTP host:port" or "CHAIN host:port > host:port" for logs.
+void pb_core_route_desc(const struct pb_proxy *hops, int n, char *out, size_t size);
 
 void pb_core_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 

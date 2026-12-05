@@ -35,6 +35,7 @@ void free_proxy_data(ProxyData *p) {
     g_free(p->username);
     if (p->password) memset(p->password, 0, strlen(p->password));
     g_free(p->password);
+    for (int k = 0; k < p->nhops; k++) g_free(p->hops[k]);
     g_free(p);
 }
 
@@ -53,12 +54,36 @@ uint32_t resolve_proxy_id(const char *name) {
     return p ? p->id : 0;
 }
 
+// the engine knows a chain by the engine ids of its proxies ("3,1"); false when one of them is not in the engine
+static bool chain_engine_ids(char *const *names, int n, char *out, size_t size) {
+    size_t len = 0;
+    out[0] = 0;
+    for (int k = 0; k < n; k++) {
+        ProxyData *h = find_proxy_by_name(names[k]);
+        if (!h || !h->id || h->type == PROXY_TYPE_CHAIN) return false;
+        len += (size_t)snprintf(out + len, size - len, "%s%u", k ? "," : "", h->id);
+    }
+    return n >= 2;
+}
+
+// "host:port", or for a chain the names of its proxies joined with " > "
+static char *proxy_where(const ProxyData *p) {
+    if (p->type != PROXY_TYPE_CHAIN) return g_strdup_printf("%s:%u", p->host, p->port);
+    char *hops[PB_MAX_HOPS + 1] = { 0 };
+    memcpy(hops, p->hops, (size_t)p->nhops * sizeof *hops);
+    return g_strjoinv(" > ", hops);
+}
+
 void apply_proxies_to_lib() {
     ProxyBridge_ClearProxies();
+    for (int chains = 0; chains < 2; chains++)            // a chain names its proxies by engine id: they go first
     for (GList *l = g_proxies_list; l != NULL; l = l->next) {
         ProxyData *p = (ProxyData *)l->data;
-        char err[256] = "";
-        p->id = ProxyBridge_AddProxy(p->name, p->type, p->host, p->port, p->username, p->password, err, sizeof(err));
+        if ((p->type == PROXY_TYPE_CHAIN) != chains) continue;
+        char err[256] = "", ids[80];
+        if (!chains) p->id = ProxyBridge_AddProxy(p->name, p->type, p->host, p->port, p->username, p->password, err, sizeof(err));
+        else if (chain_engine_ids(p->hops, p->nhops, ids, sizeof ids)) p->id = ProxyBridge_AddProxy(p->name, PROXY_TYPE_CHAIN, ids, 0, "", "", err, sizeof(err));
+        else { p->id = 0; snprintf(err, sizeof err, "one of its proxies is missing"); }
         if (p->id == 0) gui_log("Proxy '%s' rejected: %s", p->name, err[0] ? err : "unknown error");
         else if (!p->send_domain) ProxyBridge_SetProxySendDomain(p->id, false);
     }
@@ -165,15 +190,15 @@ static void refresh_proxy_store(ConfigInfo *info) {
     gtk_list_store_clear(info->store);
     for (GList *l = g_proxies_list; l != NULL; l = l->next) {
         ProxyData *p = (ProxyData *)l->data;
-        char *addr = g_strdup_printf("%s:%u", p->host, p->port);
+        char *addr = proxy_where(p);
         bool is_def = g_default_proxy && strcmp(g_default_proxy, p->name) == 0;
         GtkTreeIter iter;
         gtk_list_store_append(info->store, &iter);
         gtk_list_store_set(info->store, &iter,
             COL_NAME, p->name,
-            COL_TYPE, p->type == PROXY_TYPE_HTTP ? "HTTP" : "SOCKS5",
+            COL_TYPE, p->type == PROXY_TYPE_CHAIN ? "CHAIN" : p->type == PROXY_TYPE_HTTP ? "HTTP" : "SOCKS5",
             COL_ADDR, addr,
-            COL_AUTH, (p->username && *p->username) ? "Yes" : "No",
+            COL_AUTH, p->type == PROXY_TYPE_CHAIN ? "-" : (p->username && *p->username) ? "Yes" : "No",
             COL_DEFAULT, is_def ? "Yes" : "",
             COL_PTR, p,
             -1);
@@ -206,6 +231,11 @@ static void rename_proxy_refs(const char *old_name, const char *new_name) {
     for (GList *l = g_rules_list; l != NULL; l = l->next) {
         RuleData *r = (RuleData *)l->data;
         if (r->proxy_name && strcmp(r->proxy_name, old_name) == 0) set_str(&r->proxy_name, new_name);
+    }
+    for (GList *l = g_proxies_list; l != NULL; l = l->next) {
+        ProxyData *c = (ProxyData *)l->data;
+        for (int k = 0; k < c->nhops; k++)
+            if (strcmp(c->hops[k], old_name) == 0) set_str(&c->hops[k], new_name);
     }
 }
 
@@ -323,6 +353,133 @@ static ProxyData *proxy_edit_dialog(GtkWindow *parent, ProxyData *existing) {
     return result;
 }
 
+static void on_hop_add(GtkWidget *w, gpointer data) {
+    GtkWidget *tree = data;
+    GtkComboBoxText *pick = g_object_get_data(G_OBJECT(tree), "pick");
+    GtkListStore *store = GTK_LIST_STORE(gtk_tree_view_get_model(GTK_TREE_VIEW(tree)));
+    char *name = gtk_combo_box_text_get_active_text(pick);
+    if (name && gtk_tree_model_iter_n_children(GTK_TREE_MODEL(store), NULL) < PB_MAX_HOPS) {
+        GtkTreeIter it;
+        gtk_list_store_append(store, &it);
+        gtk_list_store_set(store, &it, 0, name, -1);
+        gtk_tree_selection_select_iter(gtk_tree_view_get_selection(GTK_TREE_VIEW(tree)), &it);
+    }
+    g_free(name);
+}
+
+// Remove (0), Up (-1) or Down (1) on the selected proxy of a chain
+static void hop_move(GtkWidget *tree, int dir) {
+    GtkTreeModel *model;
+    GtkTreeIter it, other;
+    if (!gtk_tree_selection_get_selected(gtk_tree_view_get_selection(GTK_TREE_VIEW(tree)), &model, &it)) return;
+    other = it;
+    if (dir == 0) gtk_list_store_remove(GTK_LIST_STORE(model), &it);
+    else if (dir < 0 ? gtk_tree_model_iter_previous(model, &other) : gtk_tree_model_iter_next(model, &other))
+        gtk_list_store_swap(GTK_LIST_STORE(model), &it, &other);
+}
+static void on_hop_remove(GtkWidget *w, gpointer tree) { hop_move(tree, 0); }
+static void on_hop_up(GtkWidget *w, gpointer tree) { hop_move(tree, -1); }
+static void on_hop_down(GtkWidget *w, gpointer tree) { hop_move(tree, 1); }
+
+// Proxy chain (#202), as in the Windows app. existing == NULL adds. Returns the saved chain or NULL.
+static ProxyData *chain_edit_dialog(GtkWindow *parent, ProxyData *existing) {
+    GtkWidget *dialog = gtk_dialog_new_with_buttons(existing ? "Edit Proxy Chain" : "Add Proxy Chain", parent,
+                                         GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+                                         "Cancel", GTK_RESPONSE_CANCEL, "Save", GTK_RESPONSE_ACCEPT, NULL);
+    gtk_window_set_default_size(GTK_WINDOW(dialog), 460, 380);
+    gtk_widget_set_name(dialog, "dlg_chain");
+    GtkWidget *grid = gtk_grid_new();
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 5);
+    gtk_grid_set_column_spacing(GTK_GRID(grid), 10);
+    gtk_container_set_border_width(GTK_CONTAINER(grid), 10);
+    gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), grid, TRUE, TRUE, 0);
+
+    GtkWidget *name_entry = gtk_entry_new();
+    gtk_entry_set_text(GTK_ENTRY(name_entry), existing ? existing->name : "Proxy Chain");
+    grid_row(grid, 0, "Name:", name_entry);
+    GtkListStore *store = gtk_list_store_new(1, G_TYPE_STRING);
+    GtkWidget *tree = gtk_tree_view_new_with_model(GTK_TREE_MODEL(store));
+    g_object_unref(store);
+    gtk_tree_view_append_column(GTK_TREE_VIEW(tree), gtk_tree_view_column_new_with_attributes("Proxies, in order", gtk_cell_renderer_text_new(), "text", 0, NULL));
+    for (int k = 0; existing && k < existing->nhops; k++) gtk_list_store_insert_with_values(store, NULL, -1, 0, existing->hops[k], -1);
+    GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
+    gtk_widget_set_vexpand(scroll, TRUE);
+    gtk_widget_set_hexpand(scroll, TRUE);
+    gtk_container_add(GTK_CONTAINER(scroll), tree);
+    gtk_grid_attach(GTK_GRID(grid), scroll, 0, 1, 2, 1);
+
+    GtkWidget *pick = gtk_combo_box_text_new();             // only HTTP and SOCKS5 proxies can be in a chain
+    for (GList *l = g_proxies_list; l != NULL; l = l->next)
+        if (((ProxyData *)l->data)->type != PROXY_TYPE_CHAIN) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(pick), ((ProxyData *)l->data)->name);
+    gtk_combo_box_set_active(GTK_COMBO_BOX(pick), 0);
+    g_object_set_data(G_OBJECT(tree), "pick", pick);
+    GtkWidget *btns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
+    gtk_box_pack_start(GTK_BOX(btns), pick, TRUE, TRUE, 0);
+    const char *labels[] = {"Add", "Remove", "Up", "Down"}, *names[] = {"ch_add", "ch_remove", "ch_up", "ch_down"};
+    void (*cbs[])(GtkWidget *, gpointer) = {on_hop_add, on_hop_remove, on_hop_up, on_hop_down};
+    for (int i = 0; i < 4; i++) {
+        GtkWidget *b = gtk_button_new_with_label(labels[i]);
+        gtk_widget_set_name(b, names[i]);
+        g_signal_connect(b, "clicked", G_CALLBACK(cbs[i]), tree);
+        gtk_box_pack_start(GTK_BOX(btns), b, FALSE, FALSE, 0);
+    }
+    gtk_grid_attach(GTK_GRID(grid), btns, 0, 2, 2, 1);
+    gtk_grid_attach(GTK_GRID(grid), hint_label("Connections go through these proxies in order: the first one connects to the second, "
+                                               "the last one to the destination. 2 to 6 proxies. TCP only: UDP sent to a chain goes direct."), 0, 3, 2, 1);
+    GtkWidget *err_label = hint_label("");
+    gtk_grid_attach(GTK_GRID(grid), err_label, 0, 4, 2, 1);
+    gtk_widget_set_name(name_entry, "ch_name"); gtk_widget_set_name(tree, "ch_list"); gtk_widget_set_name(pick, "ch_pick");
+    gtk_widget_set_name(err_label, "ch_error");
+    gtk_widget_show_all(dialog);
+
+    ProxyData *result = NULL;
+    while (!result && gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
+        char *hops[PB_MAX_HOPS] = { 0 }, ids[80] = "", err[256] = "";
+        int n = 0;
+        GtkTreeIter it;
+        for (gboolean ok = gtk_tree_model_get_iter_first(GTK_TREE_MODEL(store), &it); ok && n < PB_MAX_HOPS; ok = gtk_tree_model_iter_next(GTK_TREE_MODEL(store), &it))
+            gtk_tree_model_get(GTK_TREE_MODEL(store), &it, 0, &hops[n++], -1);
+        char *name = g_strstrip(g_strdup(gtk_entry_get_text(GTK_ENTRY(name_entry))));
+        ProxyData *dup = find_proxy_by_name(name);
+        uint32_t id = existing ? existing->id : 0;
+        const char *msg = !*name ? "Name cannot be empty."
+            : (dup && dup != existing) ? "A proxy with this name already exists."
+            : n < 2 ? "A chain needs at least 2 proxies."
+            : !chain_engine_ids(hops, n, ids, sizeof ids) ? "One of these proxies was rejected by the engine, fix it first." : NULL;
+        if (!msg && id && !ProxyBridge_EditProxy(id, name, PROXY_TYPE_CHAIN, ids, 0, "", "", err, sizeof err)) msg = err[0] ? err : "Engine rejected the chain.";
+        if (!msg && !id && !(id = ProxyBridge_AddProxy(name, PROXY_TYPE_CHAIN, ids, 0, "", "", err, sizeof err))) msg = err[0] ? err : "Engine rejected the chain.";
+        if (msg) {
+            set_error_label(err_label, msg);
+            g_free(name);
+            for (int k = 0; k < n; k++) g_free(hops[k]);
+            continue;
+        }
+        ProxyData *p = existing;
+        if (!p) {
+            p = g_malloc0(sizeof(ProxyData));
+            p->send_domain = true;
+            g_proxies_list = g_list_append(g_proxies_list, p);
+        } else if (strcmp(p->name, name) != 0) {
+            rename_proxy_refs(p->name, name);
+        }
+        p->id = id;
+        p->type = PROXY_TYPE_CHAIN;
+        g_free(p->name); p->name = name;
+        set_str(&p->host, "");
+        p->port = 0;
+        for (int k = 0; k < p->nhops; k++) g_free(p->hops[k]);
+        memcpy(p->hops, hops, sizeof hops);
+        p->nhops = n;
+        if (!find_proxy_by_name(g_default_proxy)) {
+            set_str(&g_default_proxy, p->name);
+            ProxyBridge_SetDefaultProxy(p->id);
+        }
+        result = p;
+    }
+    gtk_widget_destroy(dialog);
+    return result;
+}
+
 static void commit_proxy_change(ConfigInfo *info, ProxyData *p) {
     if (!p) return;
     save_config();
@@ -342,11 +499,39 @@ static void on_proxy_edit(GtkWidget *widget, gpointer data) {
         show_message(GTK_WINDOW(info->dialog), GTK_MESSAGE_WARNING, "Select a proxy first.");
         return;
     }
-    commit_proxy_change(info, proxy_edit_dialog(GTK_WINDOW(info->dialog), sel));
+    commit_proxy_change(info, sel->type == PROXY_TYPE_CHAIN ? chain_edit_dialog(GTK_WINDOW(info->dialog), sel)
+                                                            : proxy_edit_dialog(GTK_WINDOW(info->dialog), sel));
+}
+
+static void on_chain_add(GtkWidget *widget, gpointer data) {
+    ConfigInfo *info = (ConfigInfo *)data;
+    int plain = 0;
+    for (GList *l = g_proxies_list; l != NULL; l = l->next) plain += ((ProxyData *)l->data)->type != PROXY_TYPE_CHAIN;
+    if (plain < 2) {
+        show_message(GTK_WINDOW(info->dialog), GTK_MESSAGE_WARNING, "A chain needs at least 2 HTTP or SOCKS5 proxies. Add them first.");
+        return;
+    }
+    commit_proxy_change(info, chain_edit_dialog(GTK_WINDOW(info->dialog), NULL));
 }
 
 static void on_proxy_row_activated(GtkTreeView *tree, GtkTreePath *path, GtkTreeViewColumn *col, gpointer data) {
     on_proxy_edit(NULL, data);
+}
+
+// out of the engine, the rules (they fall back to the default proxy) and the list
+static void remove_proxy(ProxyData *p) {
+    if (p->id) ProxyBridge_DeleteProxy(p->id);
+    for (GList *l = g_rules_list; l != NULL; l = l->next) {
+        RuleData *r = (RuleData *)l->data;
+        if (r->proxy_name && strcmp(r->proxy_name, p->name) == 0) set_str(&r->proxy_name, NULL);
+    }
+    bool was_default = g_default_proxy && strcmp(g_default_proxy, p->name) == 0;
+    g_proxies_list = g_list_remove(g_proxies_list, p);
+    free_proxy_data(p);
+    if (was_default) {
+        set_str(&g_default_proxy, g_proxies_list ? ((ProxyData *)g_proxies_list->data)->name : NULL);
+        ProxyBridge_SetDefaultProxy(resolve_proxy_id(g_default_proxy));
+    }
 }
 
 static void on_proxy_delete(GtkWidget *widget, gpointer data) {
@@ -356,21 +541,36 @@ static void on_proxy_delete(GtkWidget *widget, gpointer data) {
         show_message(GTK_WINDOW(info->dialog), GTK_MESSAGE_WARNING, "Select a proxy first.");
         return;
     }
-    if (!confirm(GTK_WINDOW(info->dialog), "Delete proxy '%s'?\nRules using it will fall back to the default proxy.", p->name)) return;
-
-    if (p->id) ProxyBridge_DeleteProxy(p->id);
-    for (GList *l = g_rules_list; l != NULL; l = l->next) {
-        RuleData *r = (RuleData *)l->data;
-        if (r->proxy_name && strcmp(r->proxy_name, p->name) == 0) set_str(&r->proxy_name, NULL);
+    // the chains it is in lose it; a chain left with fewer than 2 proxies goes too
+    int in_chains = 0, chains_gone = 0;
+    for (GList *l = g_proxies_list; l != NULL; l = l->next) {
+        ProxyData *c = (ProxyData *)l->data;
+        int left = 0;                                     // the same proxy may be in a chain more than once
+        for (int k = 0; k < c->nhops; k++) left += strcmp(c->hops[k], p->name) != 0;
+        in_chains += left < c->nhops;
+        chains_gone += left < c->nhops && left < 2;
     }
+    char *extra = !in_chains ? g_strdup("")
+        : g_strdup_printf("\n\nIt is used by %d proxy chain(s) and is taken out of them.%s", in_chains,
+                          chains_gone ? " A chain left with fewer than 2 proxies is deleted too, and its rules fall back to the default proxy." : "");
+    bool yes = confirm(GTK_WINDOW(info->dialog), "Delete proxy '%s'?\nRules using it will fall back to the default proxy.%s", p->name, extra);
+    g_free(extra);
+    if (!yes) return;
 
-    bool was_default = g_default_proxy && strcmp(g_default_proxy, p->name) == 0;
-    g_proxies_list = g_list_remove(g_proxies_list, p);
-    free_proxy_data(p);
-    if (was_default) {
-        set_str(&g_default_proxy, g_proxies_list ? ((ProxyData *)g_proxies_list->data)->name : NULL);
-        ProxyBridge_SetDefaultProxy(resolve_proxy_id(g_default_proxy));
+    for (GList *l = g_proxies_list, *next; l != NULL; l = next) {
+        next = l->next;
+        ProxyData *c = (ProxyData *)l->data;
+        int w = 0;
+        for (int k = 0; k < c->nhops; k++)
+            if (strcmp(c->hops[k], p->name) != 0) c->hops[w++] = c->hops[k];
+            else g_free(c->hops[k]);
+        if (w == c->nhops) continue;
+        c->nhops = w;
+        char ids[80], err[256];
+        if (w < 2) remove_proxy(c);
+        else if (chain_engine_ids(c->hops, w, ids, sizeof ids)) ProxyBridge_EditProxy(c->id, c->name, PROXY_TYPE_CHAIN, ids, 0, "", "", err, sizeof err);
     }
+    remove_proxy(p);
     save_config();
     refresh_proxy_store(info);
 }
@@ -386,9 +586,11 @@ static void on_proxy_set_default(GtkWidget *widget, gpointer data) {
     ProxyBridge_SetDefaultProxy(p->id);
     commit_proxy_change(info, p);
 
-    char *status_msg = g_strdup_printf("Default proxy: %s (%s:%u)", p->name, p->host, p->port);
+    char *where = proxy_where(p);
+    char *status_msg = g_strdup_printf("Default proxy: %s (%s)", p->name, where);
     gtk_statusbar_push(GTK_STATUSBAR(status_bar), status_context_id, status_msg);
     g_free(status_msg);
+    g_free(where);
 }
 
 void on_proxy_configure(GtkWidget *widget, gpointer data) {
@@ -425,10 +627,10 @@ void on_proxy_configure(GtkWidget *widget, gpointer data) {
     gtk_grid_attach(GTK_GRID(grid), tree_scroll, 0, 0, 4, 1);
 
     GtkWidget *btn_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
-    const char *labels[] = {"Add", "Edit", "Delete", "Set Default"};
-    void (*cbs[])(GtkWidget *, gpointer) = {on_proxy_add, on_proxy_edit, on_proxy_delete, on_proxy_set_default};
-    const char *bnames[] = {"px_add", "px_edit", "px_delete", "px_default"};
-    for (int i = 0; i < 4; i++) {
+    const char *labels[] = {"Add", "Add Chain", "Edit", "Delete", "Set Default"};
+    void (*cbs[])(GtkWidget *, gpointer) = {on_proxy_add, on_chain_add, on_proxy_edit, on_proxy_delete, on_proxy_set_default};
+    const char *bnames[] = {"px_add", "px_add_chain", "px_edit", "px_delete", "px_default"};
+    for (int i = 0; i < 5; i++) {
         GtkWidget *b = gtk_button_new_with_label(labels[i]);
         gtk_widget_set_name(b, bnames[i]);
         g_signal_connect(b, "clicked", G_CALLBACK(cbs[i]), &info);

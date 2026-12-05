@@ -116,6 +116,43 @@ int main(void)
     ProxyBridge_SetLogEveryConnection(true);
     ProxyBridge_SetLogEveryConnection(false);
 
+    printf("== proxy chains (#202)\n");
+    {
+        ex_seen[0] = 0;
+        uint32_t pf = ProxyBridge_AddProxy("fwd", PROXY_TYPE_SOCKS5, "127.0.0.1", 19083, "", "", err, sizeof err);   // a forwarding SOCKS5 (fwd_socks5.py)
+        uint32_t pc3 = ProxyBridge_AddProxy("c3", PROXY_TYPE_HTTP, "127.0.0.1", 19082, "", "", err, sizeof err);
+        char ids[64];
+        snprintf(ids, sizeof ids, "%u,%u", pf, pc3);
+        uint32_t ch = ProxyBridge_AddProxy("chain", PROXY_TYPE_CHAIN, ids, 0, "", "", err, sizeof err);
+        check("chain of a SOCKS5 and an HTTP proxy added", pf && pc3 && ch);
+        const char *bad[] = { "%u", "%u,", "%u,,%u", "%u,999999", "%u,%u" };
+        for (int i = 0; i < 5; i++) {
+            snprintf(ids, sizeof ids, bad[i], pf, i == 4 ? ch : pc3);
+            char what[96];
+            snprintf(what, sizeof what, "AddProxy refuses the chain \"%s\" with a reason", ids);
+            err[0] = 0;
+            check(what, ProxyBridge_AddProxy("bad", PROXY_TYPE_CHAIN, ids, 0, "", "", err, sizeof err) == 0 && err[0]);
+        }
+        snprintf(ids, sizeof ids, "%u,%u", pf, ch);
+        check("EditProxy refuses a chain that names itself", !ProxyBridge_EditProxy(ch, "chain", PROXY_TYPE_CHAIN, ids, 0, "", "", err, sizeof err));
+        char out[256] = "";
+        ProxyBridge_TestProxy(ch, "example.com", 80, out, sizeof out);
+        check("a chain cannot be tested", strstr(out, "cannot be tested") != NULL);
+        check("rule -> chain", ProxyBridge_EditRule(r1, "curl", "192.0.2.0/24", "*", RULE_PROTOCOL_TCP, RULE_ACTION_PROXY, ch, err, sizeof err));
+        expect("through the chain: the last proxy (HTTP c3) is asked for the destination", "192.0.2.5", "hello-from-C dst=192.0.2.5:80");
+        check("the log shows the whole chain", strstr(ex_seen, "via CHAIN 127.0.0.1:19083 > 127.0.0.1:19082") != NULL);
+        check("DeleteProxy(c3), a proxy of the chain", ProxyBridge_DeleteProxy(pc3));
+        out[0] = 0;
+        fetch("192.0.2.5", out, sizeof out);
+        // the relay closes the connection (curl 52/56); direct would time out (28) and a shortened chain would answer
+        check("a chain that lost a proxy fails closed, never goes around it", !strstr(out, "hello-from") && (strstr(out, "rc=52") || strstr(out, "rc=56")));
+        if (!strstr(out, "rc=52") && !strstr(out, "rc=56")) printf("        got: %.120s\n", out);
+        ProxyBridge_EditRule(r1, "curl", "192.0.2.0/24", "*", RULE_PROTOCOL_TCP, RULE_ACTION_PROXY, 0, err, sizeof err);
+        ProxyBridge_DeleteProxy(ch);
+        ProxyBridge_DeleteProxy(pf);
+        expect("rule back on the default proxy", "192.0.2.5", "hello-from-C");
+    }
+
     printf("== live connections\n");
     {
         FILE *f = fopen("/tmp/pb_api_live_hold.py", "w");

@@ -14,6 +14,8 @@ int  pb_core_is_proxy_process(uint32_t a, uint32_t b) { (void)a; (void)b; return
 int  pb_core_udp_sender_ok(const struct pb_orig *o, uint16_t p) { (void)o; (void)p; return 1; }
 void pb_core_decide(const struct pb_orig *o, struct pb_decision *d) { (void)o; d->action = PB_ACT_DIRECT; d->proxy_id = 0; }
 int  pb_core_get_proxy(uint32_t id, struct pb_proxy *p) { (void)id; (void)p; return -1; }
+int  pb_core_get_route(uint32_t id, struct pb_proxy *h) { (void)id; (void)h; return -1; }
+void pb_core_route_desc(const struct pb_proxy *h, int n, char *o, size_t s) { (void)h; (void)n; snprintf(o, s, "-"); }
 void pb_core_log(const char *fmt, ...) { (void)fmt; }
 void pb_core_flow_event(const struct pb_orig *o, int action) { (void)o; (void)action; }
 void pb_core_dns_observe(const uint8_t *m, size_t n) { (void)m; (void)n; }

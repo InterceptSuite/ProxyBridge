@@ -494,11 +494,43 @@ static void test_fuzz(void)
     CHECK(accepted > 0);
 }
 
+// proxy chains (#202): same JSON as Windows, the hops must be ordinary proxies of the profile
+static void test_chains(void)
+{
+    struct pbp_profile p, q;
+    char err[256];
+    const char *ok = "{ \"ProxyConfigs\": ["
+        "{ \"Id\": 1, \"Type\": \"SOCKS5\", \"Host\": \"a\", \"Port\": \"1080\" },"
+        "{ \"Id\": 2, \"Type\": \"HTTP\", \"Host\": \"b\", \"Port\": \"8080\" },"
+        "{ \"Id\": 3, \"Name\": \"c\", \"Type\": \"chain\", \"Host\": \"\", \"Port\": \"\", \"Chain\": [2, 1] } ],"
+        " \"ProxyRules\": [ { \"ProcessName\": \"x\", \"Action\": \"PROXY\", \"ProxyConfigId\": 3 } ] }";
+    CHECK(parse(ok, &p, err) == 0);
+    CHECK(p.nproxies == 3 && p.proxies[2].type == 2 && p.proxies[2].nhops == 2 && p.proxies[2].hops[0] == 2 && p.proxies[2].hops[1] == 1);
+    CHECK(!strcmp(p.proxies[2].host, "") && p.rules[0].proxy_id == 3);
+    char *json = pbp_serialize(&p);
+    CHECK(json && strstr(json, "\"Type\": \"CHAIN\"") && strstr(json, "\"Chain\": [2, 1]"));
+    CHECK(json && pbp_parse(json, strlen(json), &q, err, sizeof err) == 0 && q.proxies[2].nhops == 2 && q.proxies[2].hops[0] == 2);
+    if (json) pbp_free(&q);
+    free(json);
+    pbp_free(&p);
+
+    const char *bad[] = {
+        "{ \"ProxyConfigs\": [ { \"Id\": 1, \"Type\": \"SOCKS5\", \"Host\": \"a\", \"Port\": 1 }, { \"Id\": 3, \"Type\": \"CHAIN\", \"Chain\": [1] } ] }",
+        "{ \"ProxyConfigs\": [ { \"Id\": 1, \"Type\": \"SOCKS5\", \"Host\": \"a\", \"Port\": 1 }, { \"Id\": 3, \"Type\": \"CHAIN\", \"Chain\": [1, 9] } ] }",
+        "{ \"ProxyConfigs\": [ { \"Id\": 1, \"Type\": \"SOCKS5\", \"Host\": \"a\", \"Port\": 1 }, { \"Id\": 3, \"Type\": \"CHAIN\", \"Chain\": [1, 3] } ] }",
+        "{ \"ProxyConfigs\": [ { \"Id\": 1, \"Type\": \"SOCKS5\", \"Host\": \"a\", \"Port\": 1 }, { \"Id\": 3, \"Type\": \"CHAIN\", \"Chain\": [1, \"1\"] } ] }",
+        "{ \"ProxyConfigs\": [ { \"Id\": 1, \"Type\": \"SOCKS5\", \"Host\": \"a\", \"Port\": 1 }, { \"Id\": 3, \"Type\": \"CHAIN\", \"Chain\": [1,1,1,1,1,1,1] } ] }",
+        "{ \"ProxyConfigs\": [ { \"Id\": 1, \"Type\": \"SOCKS5\", \"Host\": \"a\", \"Port\": 1 }, { \"Id\": 3, \"Type\": \"CHAIN\" } ] }",
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) CHECK(parse(bad[i], &p, err) != 0 && strstr(err, "Chain"));
+}
+
 int main(void)
 {
     test_windows_sample();
     test_roundtrip();
     test_parity_fields();
+    test_chains();
     test_gui_fields();
     test_filters();
     test_settings();

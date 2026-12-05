@@ -21,6 +21,8 @@ typedef struct {
     char *username;
     char *password;
     bool send_domain;       // DNS via proxy: the proxy resolves host names (default on, like Windows and macOS)
+    char *hops[PB_MAX_HOPS]; // PROXY_TYPE_CHAIN: the names of its proxies, first hop first; host is ""
+    int nhops;
 } ProxyData;
 
 typedef struct {

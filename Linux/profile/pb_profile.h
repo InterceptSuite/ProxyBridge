@@ -2,7 +2,8 @@
 //
 //   { "Version": "1.0", "Name": "...", "IsTrafficLoggingEnabled": true,
 //     "ProxyConfigs": [ { "Id": 1, "Name": "work", "Type": "SOCKS5", "Host": "...", "Port": "1080",
-//                         "Username": "", "Password": "", "SendDomainToProxy": true } ],
+//                         "Username": "", "Password": "", "SendDomainToProxy": true },
+//                       { "Id": 3, "Name": "both", "Type": "CHAIN", "Host": "", "Port": "", "Chain": [1, 2] } ],
 //     "ProxyRules":   [ { "Name": "...", "ProcessName": "...", "TargetHosts": "...", "TargetPorts": "...", "TargetDomains": "...",
 //                         "Protocol": "TCP|UDP|BOTH", "Action": "PROXY|DIRECT|BLOCK", "IsEnabled": true,
 //                         "ProxyConfigId": 1, "LocalhostViaProxy": false } ] }
@@ -22,14 +23,17 @@
 #define PBP_MAX_RULES   4096
 #define PBP_EXT         ".pbprofile"
 #define PBP_MAX_FILTERS 64
+#define PBP_MAX_HOPS    6      // a proxy chain goes through 2 to 6 proxies
 #define PBP_ZOOM_MIN    60
 #define PBP_ZOOM_MAX    300
 
 struct pbp_proxy {
     uint32_t id;        // stable within the file; rules refer to it
     char *name;
-    int   type;         // 0 = HTTP, 1 = SOCKS5 (same values as ProxyType)
-    char *host;
+    int   type;         // 0 = HTTP, 1 = SOCKS5, 2 = CHAIN (same values as ProxyType)
+    char *host;         // "" for a chain
+    uint32_t hops[PBP_MAX_HOPS];   // chain only: Ids of the proxies it goes through, in order ("Chain": [1, 2])
+    int   nhops;
     uint16_t port;
     char *user, *pass;
     bool  send_domain;   // SendDomainToProxy: the proxy resolves host names (default true)
@@ -112,5 +116,8 @@ const char *pbp_machine_arch(void);
 bool  pbp_version_newer(const char *candidate, const char *current);
 
 struct pbp_proxy *pbp_find_proxy(const struct pbp_profile *p, uint32_t id);
+// The engine's host argument for a chain: its proxies as engine ids ("7,5"), where ids[i] is the engine id of proxies[i].
+// Add the other proxies first. n >= 80 always fits.
+void pbp_chain_ids(const struct pbp_profile *p, const struct pbp_proxy *chain, const uint32_t *ids, char *out, size_t n);
 
 #endif

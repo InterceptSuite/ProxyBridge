@@ -168,9 +168,10 @@ static void emit_connection(uint32_t pid, const char *comm, int family, const ui
     } else {
         inet_ntop(AF_INET6, addr, dest, sizeof dest);
     }
-    struct pb_proxy p;
-    if (action == PB_ACT_PROXY && pb_core_get_proxy(proxy_id, &p) == 0)
-        snprintf(info, sizeof info, "%s %s:%u", p.type == PROXY_TYPE_SOCKS5 ? "SOCKS5" : "HTTP", p.host, p.port);
+    struct pb_proxy hops[PB_MAX_HOPS];
+    int nh = action == PB_ACT_PROXY ? pb_core_get_route(proxy_id, hops) : -1;
+    if (nh >= 0)
+        pb_core_route_desc(hops, nh, info, sizeof info);
     else
         snprintf(info, sizeof info, "%s", action == PB_ACT_PROXY ? "PROXY" : action == PB_ACT_BLOCK ? "BLOCK" : "DIRECT");
     sanitize(dest);
@@ -230,6 +231,31 @@ int pb_core_get_proxy(uint32_t id, struct pb_proxy *out)
     return p ? 0 : -1;
 }
 
+int pb_core_get_route(uint32_t id, struct pb_proxy hops[PB_MAX_HOPS])
+{
+    pthread_rwlock_rdlock(&G.lock);
+    const struct pb_proxy *p = id ? find_proxy_locked(id) : NULL;
+    if (!p) p = default_proxy_locked();
+    int n = p ? 1 : -1;
+    if (p && p->type != PROXY_TYPE_CHAIN) hops[0] = *p;
+    for (int k = 0; p && p->type == PROXY_TYPE_CHAIN && k < p->nhops; k++) {
+        const struct pb_proxy *h = find_proxy_locked(p->hops[k]);
+        if (!h || h->type == PROXY_TYPE_CHAIN) { n = 0; break; }       // deleted, or edited into a chain: never go around it
+        hops[k] = *h;
+        n = k + 1;
+    }
+    pthread_rwlock_unlock(&G.lock);
+    return n;
+}
+
+void pb_core_route_desc(const struct pb_proxy *hops, int n, char *out, size_t size)
+{
+    if (n == 1) { snprintf(out, size, "%s %s:%u", hops[0].type == PROXY_TYPE_SOCKS5 ? "SOCKS5" : "HTTP", hops[0].host, hops[0].port); return; }
+    size_t len = (size_t)snprintf(out, size, n ? "CHAIN" : "CHAIN (a proxy is missing)");
+    for (int k = 0; k < n && len < size; k++)
+        len += (size_t)snprintf(out + len, size - len, "%s%s:%u", k ? " > " : " ", hops[k].host, hops[k].port);
+}
+
 static void maint_kick(void)
 {
     pthread_mutex_lock(&G.maint_mu);
@@ -285,13 +311,14 @@ static void warn_udp_over_http_locked(void)
         const struct pb_rule *r = &G.rules[i];
         if (!r->enabled || r->action != RULE_ACTION_PROXY || r->protocol == RULE_PROTOCOL_TCP) continue;
         const struct pb_proxy *p = proxy_for_rule_locked(r);
-        if (!p || p->type != PROXY_TYPE_HTTP) continue;
+        if (!p || p->type == PROXY_TYPE_SOCKS5) continue;
         uint64_t key = ((uint64_t)r->id << 32) | p->id;
         bool seen = false;
         for (size_t k = 0; k < G.nwarned && !seen; k++) seen = G.warned[k] == key;
         if (seen) continue;
         if (G.nwarned < sizeof G.warned / sizeof *G.warned) G.warned[G.nwarned++] = key;
-        pb_core_log("rule %u sends UDP to HTTP proxy '%s', which cannot carry UDP: that UDP traffic goes DIRECT", r->id, p->name);
+        pb_core_log("rule %u sends UDP to %s '%s', which cannot carry UDP: that UDP traffic goes DIRECT", r->id,
+                    p->type == PROXY_TYPE_CHAIN ? "proxy chain" : "HTTP proxy", p->name);
     }
 }
 
@@ -313,7 +340,7 @@ static void rebuild_views_locked(void)
                 v->action = RULE_ACTION_BLOCK;      // no usable proxy: fail closed
             } else {
                 v->proxy_id = (uint16_t)p->id;
-                v->udp_direct = p->type == PROXY_TYPE_HTTP;
+                v->udp_direct = p->type != PROXY_TYPE_SOCKS5;
                 v->localhost = r->enabled && r->localhost;
                 v->wants_names |= r->enabled && p->send_domain;
             }
@@ -395,7 +422,7 @@ void pb_core_decide(const struct pb_orig *o, struct pb_decision *out)
             } else {
                 const struct pb_proxy *p = proxy_for_rule_locked(r);
                 if (!p) out->action = PB_ACT_BLOCK;
-                else if (o->proto == IPPROTO_UDP && p->type == PROXY_TYPE_HTTP) out->action = PB_ACT_DIRECT;
+                else if (o->proto == IPPROTO_UDP && p->type != PROXY_TYPE_SOCKS5) out->action = PB_ACT_DIRECT;
                 else { out->action = PB_ACT_PROXY; out->proxy_id = p->id; }
             }
         }
@@ -482,9 +509,10 @@ int pb_core_is_proxy_process(uint32_t pid, uint32_t proxy_id)
         }
     pthread_mutex_unlock(&loop_mu);
 
-    struct pb_proxy px;
+    struct pb_proxy hops[PB_MAX_HOPS], px;
     bool hit = false;
-    if (pb_core_get_proxy(proxy_id, &px) == 0) {
+    if (pb_core_get_route(proxy_id, hops) > 0) {
+        px = hops[0];                       // a chain's connections go to its first proxy
         pthread_mutex_lock(&loop_mu);
         uint32_t ip = resolve_proxy_ip(px.host, loop_hosts, 4, time(NULL));
         pthread_mutex_unlock(&loop_mu);
@@ -507,6 +535,7 @@ static void refresh_exempt(struct host_cache *cache, size_t ncache, uint32_t *la
     size_t nt = 0;
     pthread_rwlock_rdlock(&G.lock);
     for (size_t i = 0; i < G.nproxies; i++) {
+        if (G.proxies[i].type == PROXY_TYPE_CHAIN) continue;      // no address of its own; its proxies are in the list
         snprintf(targets[nt].host, sizeof targets[nt].host, "%.255s", G.proxies[i].host);
         targets[nt++].port = G.proxies[i].port;
     }
@@ -580,29 +609,55 @@ static bool valid_proxy(const char *host, uint16_t port, char *err, size_t en)
     return true;
 }
 
-static void fill_proxy(struct pb_proxy *p, const char *name, ProxyType type, const char *host, uint16_t port, const char *user, const char *pass)
+// "3,1" -> the hop ids. 2 to PB_MAX_HOPS proxies that exist and are not chains (so chains cannot nest or loop), never `self`.
+// Caller holds G.lock.
+static bool parse_chain_locked(const char *list, uint32_t self, uint32_t ids[PB_MAX_HOPS], int *n, char *err, size_t en)
 {
-    snprintf(p->name, sizeof p->name, "%s", name && *name ? name : host);
-    p->type = type == PROXY_TYPE_HTTP ? PROXY_TYPE_HTTP : PROXY_TYPE_SOCKS5;
-    snprintf(p->host, sizeof p->host, "%s", host);
-    p->port = port;
+    *n = 0;
+    const char *c = list ? list : "";
+    while (*c) {
+        char *end;
+        unsigned long v = strtoul(c, &end, 10);
+        const struct pb_proxy *h = end != c && v && v <= UINT32_MAX && v != self ? find_proxy_locked((uint32_t)v) : NULL;
+        if (!h || h->type == PROXY_TYPE_CHAIN || *n >= PB_MAX_HOPS) break;
+        ids[(*n)++] = (uint32_t)v;
+        if (*end == ',' && end[1]) c = end + 1;
+        else if (*end == 0) c = end;
+        else break;
+    }
+    if (*c == 0 && *n >= 2) return true;
+    set_err(err, en, "a proxy chain is a list of 2 to %d ids of existing HTTP or SOCKS5 proxies, like \"3,1\"", PB_MAX_HOPS);
+    return false;
+}
+
+static void fill_proxy(struct pb_proxy *p, const char *name, ProxyType type, const char *host, uint16_t port, const char *user, const char *pass,
+                       const uint32_t *hops, int nhops)
+{
+    snprintf(p->name, sizeof p->name, "%s", name && *name ? name : nhops ? "chain" : host);
+    p->type = nhops ? PROXY_TYPE_CHAIN : type == PROXY_TYPE_HTTP ? PROXY_TYPE_HTTP : PROXY_TYPE_SOCKS5;
+    snprintf(p->host, sizeof p->host, "%s", nhops ? "" : host);
+    p->port = nhops ? 0 : port;
+    memcpy(p->hops, hops, (size_t)nhops * sizeof *hops);
+    p->nhops = nhops;
     snprintf(p->user, sizeof p->user, "%s", user ? user : "");
     snprintf(p->pass, sizeof p->pass, "%s", pass ? pass : "");
 }
 
 uint32_t ProxyBridge_AddProxy(const char *name, ProxyType type, const char *host, uint16_t port, const char *user, const char *pass, char *err, size_t en)
 {
-    if (!valid_proxy(host, port, err, en)) return 0;
-    uint32_t id = 0;
+    if (type != PROXY_TYPE_CHAIN && !valid_proxy(host, port, err, en)) return 0;
+    uint32_t id = 0, hops[PB_MAX_HOPS];
+    int nhops = 0;
     pthread_rwlock_wrlock(&G.lock);
-    if (G.nproxies >= MAX_PROXIES) {
+    if (type == PROXY_TYPE_CHAIN && !parse_chain_locked(host, 0, hops, &nhops, err, en)) {
+    } else if (G.nproxies >= MAX_PROXIES) {
         set_err(err, en, "too many proxies (max %d)", MAX_PROXIES);
     } else {
         struct pb_proxy *p = &G.proxies[G.nproxies++];
         memset(p, 0, sizeof *p);
         p->id = id = G.next_proxy_id++;
         p->send_domain = true;
-        fill_proxy(p, name, type, host, port, user, pass);
+        fill_proxy(p, name, type, host, port, user, pass, hops, nhops);
         sync_locked();
     }
     pthread_rwlock_unlock(&G.lock);
@@ -612,11 +667,14 @@ uint32_t ProxyBridge_AddProxy(const char *name, ProxyType type, const char *host
 
 bool ProxyBridge_EditProxy(uint32_t id, const char *name, ProxyType type, const char *host, uint16_t port, const char *user, const char *pass, char *err, size_t en)
 {
-    if (!valid_proxy(host, port, err, en)) return false;
+    if (type != PROXY_TYPE_CHAIN && !valid_proxy(host, port, err, en)) return false;
+    uint32_t hops[PB_MAX_HOPS];
+    int nhops = 0;
     pthread_rwlock_wrlock(&G.lock);
     struct pb_proxy *p = find_proxy_locked(id);
-    if (p) { fill_proxy(p, name, type, host, port, user, pass); sync_locked(); }
-    else set_err(err, en, "unknown proxy id %u", id);
+    if (!p) set_err(err, en, "unknown proxy id %u", id);
+    else if (type == PROXY_TYPE_CHAIN && !parse_chain_locked(host, id, hops, &nhops, err, en)) p = NULL;
+    else { fill_proxy(p, name, type, host, port, user, pass, hops, nhops); sync_locked(); }
     pthread_rwlock_unlock(&G.lock);
     if (p) maint_kick();
     return p != NULL;
@@ -956,6 +1014,7 @@ int ProxyBridge_TestProxy(uint32_t proxy_id, const char *host, uint16_t port, ch
 {
     struct pb_proxy p;
     if (pb_core_get_proxy(proxy_id, &p) != 0) { snprintf(buf, n, "no proxy configured"); return -1; }
+    if (p.type == PROXY_TYPE_CHAIN) { snprintf(buf, n, "a proxy chain cannot be tested, test its proxies one by one"); return -1; }
     return pb_relay_test_proxy(&p, host, port, buf, n);
 }
 
@@ -999,6 +1058,10 @@ int ProxyBridge_TestProxyEx(uint32_t proxy_id, const char *host, uint16_t port, 
     struct pb_proxy p;
     if (pb_core_get_proxy(proxy_id, &p) != 0) {
         if (cb) cb("Result: FAILED - no proxy configured", user);
+        return -1;
+    }
+    if (p.type == PROXY_TYPE_CHAIN) {
+        if (cb) cb("Result: FAILED - a proxy chain cannot be tested, test its proxies one by one", user);
         return -1;
     }
     return pb_relay_check_proxy(&p, host, port, cb, user);
