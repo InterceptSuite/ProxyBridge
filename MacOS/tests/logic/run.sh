@@ -23,4 +23,5 @@ run_test chainparse_tests.swift "$EXT/AppProxyProvider.swift" "$EXT/DNSMapStore.
 run_test chain_tests.swift "$APP/ProxyChain.swift" "$APP/CLIProfile.swift" "$APP/DefaultProxy.swift"
 run_test flowfailure_tests.swift "$EXT/FlowFailure.swift"
 run_test diagnostics_tests.swift "$EXT/ProviderDiagnostics.swift"
+run_test logfilter_tests.swift "$APP/LogFilter.swift"
 run_test cli_tests.swift "$APP/CLIArguments.swift" "$APP/CLIProfile.swift" "$APP/CLIText.swift" "$APP/DefaultProxy.swift" "$APP/ProxyChain.swift"

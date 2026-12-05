@@ -64,6 +64,15 @@ struct ProxyBridgeGUIApp: App {
                     set: { _ in viewModel.toggleTrafficLogging() }
                 ))
 
+                // both saved in the profile (#315)
+                Button("Log Filters...") {
+                    NSApp.sendAction(#selector(AppDelegate.openLogFilters), to: nil, from: nil)
+                }
+                Toggle("Auto Clear Logs (keep the last 500)", isOn: Binding(
+                    get: { viewModel.isLogAutoClear },
+                    set: { _ in viewModel.toggleLogAutoClear() }
+                ))
+
                 // saved in the profile. off: ProxyBridge does not use the system DNS proxy, so another
                 // tool can use it, and host name rules and send hostname stop working
                 Toggle("Enable DNS", isOn: Binding(
@@ -344,6 +353,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
     
+    @objc func openLogFilters() {
+        openWindow(title: "Log Filters", size: NSSize(width: 900, height: 420), resizable: true) {
+            LogFiltersView(viewModel: AppDelegate.viewModel!)
+        }
+    }
+
     @objc func openAbout() {
         openWindow(title: "About ProxyBridge", size: NSSize(width: 400, height: 350)) {
             AboutView()

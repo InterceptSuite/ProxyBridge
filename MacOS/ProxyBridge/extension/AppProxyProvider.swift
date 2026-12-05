@@ -776,7 +776,8 @@ class AppProxyProvider: NETransparentProxyProvider {
         case "getLogs":
             logQueueLock.lock()
             if logCount > 0 {
-                let batchSize = min(100, logCount)
+                // all waiting entries at once: the app filters them (#315), so a busy second must not lose any here
+                let batchSize = logCount
                 var logsToSend: [[String: String]] = []
                 logsToSend.reserveCapacity(batchSize)
                 for _ in 0..<batchSize {
@@ -967,7 +968,7 @@ class AppProxyProvider: NETransparentProxyProvider {
                 return true
             }
         } else {
-            sendLogToApp(protocol: "TCP", process: displayName, destination: logDest, port: portStr, proxy: "Direct")
+            sendLogToApp(protocol: "TCP", process: displayName, destination: logDest, port: portStr, proxy: "Direct (no rule)")
             return false
         }
     }
@@ -1036,7 +1037,7 @@ class AppProxyProvider: NETransparentProxyProvider {
             // no rule matched. as before, only log it when udp proxying is possible
             // at all, otherwise every mDNS/NTP flow would fill the log
             if hasAnySocks5 {
-                sendLogToApp(protocol: "UDP", process: displayName, destination: "unknown", port: "unknown", proxy: "Direct")
+                sendLogToApp(protocol: "UDP", process: displayName, destination: "unknown", port: "unknown", proxy: "Direct (no rule)")
             }
             return false
         }

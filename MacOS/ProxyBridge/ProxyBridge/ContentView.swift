@@ -49,6 +49,7 @@ struct ContentView: View {
                 ConnectionsView(
                     connections: filteredConnections,
                     searchText: $connectionSearchText,
+                    activeFilters: viewModel.logFilters.count,
                     onClear: viewModel.clearConnections
                 )
             } else {
@@ -110,12 +111,29 @@ struct TabButton: View {
 struct ConnectionsView: View {
     let connections: [ProxyBridgeViewModel.ConnectionLog]
     @Binding var searchText: String
+    let activeFilters: Int
     let onClear: () -> Void
     
     var body: some View {
         VStack(spacing: 0) {
             searchBar
             Divider()
+            // log filters drop entries for good, so say when some are on (#315)
+            if activeFilters > 0 {
+                HStack {
+                    Image(systemName: "line.3.horizontal.decrease.circle")
+                    Text("\(activeFilters) log filter\(activeFilters == 1 ? "" : "s") active: connections they hide are not logged.")
+                    Spacer()
+                    Button("Edit Filters...") {
+                        NSApp.sendAction(#selector(AppDelegate.openLogFilters), to: nil, from: nil)
+                    }
+                }
+                .font(.callout)
+                .padding(.horizontal)
+                .padding(.vertical, 6)
+                .background(Color.orange.opacity(0.15))
+                Divider()
+            }
             LogTextView(text: connectionsText)
         }
     }
@@ -142,7 +160,7 @@ struct ConnectionsView: View {
             out.append(LogText.seg(" → ", .secondaryLabelColor))
             out.append(LogText.seg("\(c.destination):\(c.port)", .systemOrange))
             out.append(LogText.seg(" → ", .secondaryLabelColor))
-            out.append(LogText.seg(c.proxy, c.proxy == "Direct" ? .secondaryLabelColor : .systemPurple))
+            out.append(LogText.seg(c.proxy, c.proxy.hasPrefix("Direct") ? .secondaryLabelColor : .systemPurple))
             out.append(LogText.seg("\n", .labelColor))
         }
         return out

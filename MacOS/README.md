@@ -361,7 +361,9 @@ Connection logs are available in the main window, showing:
 - Application package name
 - Destination IP/hostname
 - Destination port
-- Action taken (PROXY/DIRECT/BLOCK)
+- Action taken (PROXY/DIRECT/BLOCK), and `Direct (no rule)` when no rule matched
+
+**Proxy > Log Filters...** sets Include and Exclude filters (process, destination, port, protocol, action, with `*` and `?` wildcards) that decide which connections are logged at all, so noise does not push the lines you care about out of the log. For example, one Exclude filter with the action `Direct (no rule)` hides the traffic none of your rules matched. **Proxy > Auto Clear Logs** (on by default) keeps the last 500 connections; off, up to 4000 are kept. Both are saved in the profile.
 
 ### Menu Bar Controls
 
