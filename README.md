@@ -48,21 +48,23 @@ ProxyBridge is a free, open-source proxy client (Proxifier alternative) for **Wi
 
 ## Download
 
-<p align="center">
+<div align="center">
   <a href="https://proxybridge.interceptsuite.com/download/">
-    <strong>Download ProxyBridge</strong>
+    <img src="img/download-button.svg" alt="Download" height="42">
   </a>
-  <br/>
-  <sub>Windows x64 · macOS (x64 & arm64) · Linux (x64 & ARM64)</sub>
-</p>
+  &nbsp;&nbsp;
+  <a href="https://proxybridge.interceptsuite.com/docs/">
+    <img src="img/documentation-button.svg" alt="Documentation" height="42">
+  </a>
+</div>
 
-The Android app is in closed testing on Google Play. To get access, join the [ProxyBridge testers group](https://groups.google.com/g/proxybridge-testers) with the Google account you use on your phone, then install the app from Google Play. You can also build it from source, see [Android](Android/README.md).
-
-The iOS app is still in testing, so there is no public release for it yet. You can build it from source, see [iOS](iOS/README.md).
-
-<p align="center">
-  <a href="https://github.com/InterceptSuite/ProxyBridge/releases">Older versions</a>
-</p>
+| Platform | Requirements |
+| -------- | ------------ |
+| Windows | Windows 10 or 11 (x64), or Windows Server 2016 or later (x64) |
+| macOS | macOS 13 or later, Intel (x64) and Apple silicon (ARM64) |
+| Linux | x64 or ARM64, kernel 5.11 or later with BTF and cgroup v2 (Ubuntu 22.04, Debian 12, RHEL 9 and newer). WSL is not supported |
+| Android | Android 10 (API 29) or later |
+| iOS | iOS 16 or later |
 
 
 > [!CAUTION]
