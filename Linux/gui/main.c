@@ -2,6 +2,7 @@
 #include "gui_boot.h"
 #include "gui_icon.h"
 #include <glib-unix.h>
+#include <glib/gstdio.h>
 #include <signal.h>
 
 GtkWidget *window;
@@ -143,6 +144,52 @@ static void on_update_startup_toggled(GtkCheckMenuItem *item, gpointer data) {
 
 static void sync_update_item() {
     if (update_item) gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(update_item), g_chk_updates);
+}
+
+// ---- colour theme: dark (default) or light ----
+// Kept in the window's own per-user file (~/.config/proxybridge/gui.ini), not in the profile or settings.json:
+// those belong to the engine/service, and the theme is only a view setting of this window.
+static bool g_dark_theme = true;
+
+static char *theme_file_path() {
+    return g_build_filename(g_get_user_config_dir(), "proxybridge", "gui.ini", NULL);
+}
+
+static void theme_load() {
+    char *path = theme_file_path();
+    GKeyFile *kf = g_key_file_new();
+    if (g_key_file_load_from_file(kf, path, G_KEY_FILE_NONE, NULL)) {
+        char *v = g_key_file_get_string(kf, "ui", "theme", NULL);
+        g_dark_theme = !(v && strcmp(v, "light") == 0);
+        g_free(v);
+    }
+    g_key_file_free(kf);
+    g_free(path);
+}
+
+static void theme_save() {
+    char *path = theme_file_path();
+    char *dir = g_path_get_dirname(path);
+    g_mkdir_with_parents(dir, 0700);
+    GKeyFile *kf = g_key_file_new();
+    g_key_file_load_from_file(kf, path, G_KEY_FILE_NONE, NULL);   // keep any other keys
+    g_key_file_set_string(kf, "ui", "theme", g_dark_theme ? "dark" : "light");
+    if (!g_key_file_save_to_file(kf, path, NULL))
+        gui_log("could not save the theme to %s", path);
+    g_key_file_free(kf);
+    g_free(dir);
+    g_free(path);
+}
+
+static void apply_theme() {
+    GtkSettings *settings = gtk_settings_get_default();
+    if (settings) g_object_set(settings, "gtk-application-prefer-dark-theme", g_dark_theme ? TRUE : FALSE, NULL);
+}
+
+static void on_dark_theme_toggled(GtkCheckMenuItem *item, gpointer data) {
+    g_dark_theme = gtk_check_menu_item_get_active(item);
+    apply_theme();
+    theme_save();
 }
 
 // ---- font zoom ----
@@ -649,8 +696,8 @@ int main(int argc, char *argv[]) {
     load_config();
     gtk_init(&argc, &argv);
 
-    GtkSettings *settings = gtk_settings_get_default();
-    if (settings) g_object_set(settings, "gtk-application-prefer-dark-theme", TRUE, NULL);
+    theme_load();
+    apply_theme();
 
     set_app_icon();
     window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
@@ -706,6 +753,7 @@ int main(int argc, char *argv[]) {
     clear_item = add_check_item(settings_menu, "Auto-clear Logs", g_chk_auto_clear, G_CALLBACK(on_auto_clear_toggled));
     every_item = add_check_item(settings_menu, "Log Every Connection", g_chk_log_every, G_CALLBACK(on_log_every_toggled));
     update_item = add_check_item(settings_menu, "Check for Updates on Startup", g_chk_updates, G_CALLBACK(on_update_startup_toggled));
+    add_check_item(settings_menu, "Dark Theme", g_dark_theme, G_CALLBACK(on_dark_theme_toggled));
     add_separator(settings_menu);
     GtkAccelGroup *accel = gtk_accel_group_new();
     gtk_window_add_accel_group(GTK_WINDOW(window), accel);

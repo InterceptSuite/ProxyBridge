@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="150" height="42" viewBox="0 0 150 42">
+  <rect x="1" y="1" width="148" height="40" rx="8" fill="#21262d" stroke="#30363d" stroke-width="1"/>
+  <text x="50%" y="52%" dominant-baseline="middle" text-anchor="middle" fill="#c9d1d9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600">
+    📖 Documentation
+  </text>
+</svg>
