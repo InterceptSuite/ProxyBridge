@@ -18,6 +18,7 @@ run_test() {   # <test file> <extension sources...>
 
 run_test matcher_tests.swift "$EXT/AppProxyProvider.swift" "$EXT/DNSMapStore.swift" "$EXT/FlowFailure.swift" "$EXT/ProviderDiagnostics.swift"
 run_test dnsmap_tests.swift "$EXT/DNSMapStore.swift"
+run_test udpendpoint_tests.swift "$EXT/UDPFlowEndpoint.swift" "$EXT/AppProxyProvider.swift" "$EXT/DNSMapStore.swift" "$EXT/FlowFailure.swift" "$EXT/ProviderDiagnostics.swift"
 run_test appinput_tests.swift "$APP/ProxyURL.swift" "$APP/AppRulePattern.swift"
 run_test chainparse_tests.swift "$EXT/AppProxyProvider.swift" "$EXT/DNSMapStore.swift" "$EXT/FlowFailure.swift" "$EXT/ProviderDiagnostics.swift"
 run_test chain_tests.swift "$APP/ProxyChain.swift" "$APP/CLIProfile.swift" "$APP/DefaultProxy.swift"

@@ -212,7 +212,7 @@ case in `test_engine.c`, a profile-format change in `test_profile.c`, or a new w
 
 **Prerequisites:**
 - A Mac with a recent macOS and **Xcode 16 or later** (the project uses file-system synchronized groups, which need Xcode 16+; we build with the latest stable Xcode)
-- The app supports **macOS 13.0 (Ventura) or later** (that is the project's deployment target) and builds universal (`arm64` and `x86_64`)
+- The app supports **macOS 15.0 (Sequoia) or later** (that is the project's deployment target) and builds universal (`arm64` and `x86_64`)
 - Swift language mode 5 (`SWIFT_VERSION = 5.0`). **No third-party libraries**: the app uses only Apple frameworks (SwiftUI, AppKit, NetworkExtension, SystemExtensions, ServiceManagement)
 - Git
 - **Valid Apple Developer Account** (required for code signing and for the System Extension)

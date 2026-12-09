@@ -900,7 +900,9 @@ class AppProxyProvider: NETransparentProxyProvider {
         if let tcpFlow = flow as? NEAppProxyTCPFlow {
             return handleTCPFlow(tcpFlow)
         } else if let udpFlow = flow as? NEAppProxyUDPFlow {
-            return handleUDPFlow(udpFlow)
+            // macOS delivers UDP through handleNewUDPFlow(_:initialRemoteFlowEndpoint:) (UDPFlowEndpoint.swift), which
+            // has the destination. this is only the fallback
+            return handleUDPFlow(udpFlow, host: "", port: 0)
         }
         return false
     }
@@ -978,7 +980,10 @@ class AppProxyProvider: NETransparentProxyProvider {
         config.route.map { "\($0.type.uppercased()) \($0.host):\($0.port)" }.joined(separator: " > ")
     }
     
-    private func handleUDPFlow(_ flow: NEAppProxyUDPFlow) -> Bool {
+    // host and port are the destination the flow started with: the peer of a connected socket, or the first datagram's
+    // destination of a socket that uses sendto. the rule is decided once, so a socket that later sends elsewhere keeps
+    // that decision. host is empty when macOS gave no destination, then the rule is matched on the app alone, as before
+    func handleUDPFlow(_ flow: NEAppProxyUDPFlow, host: String, port: UInt16) -> Bool {
         let metaData = flow.metaData
         let processPath = metaData.sourceAppSigningIdentifier
         let identity = getProcessIdentity(from: metaData)
@@ -995,16 +1000,20 @@ class AppProxyProvider: NETransparentProxyProvider {
         let hasAnySocks5 = storedProxyConfigs.values.contains { $0.type.lowercased() == "socks5" }
         proxyLock.unlock()
 
-        let matchedRule = findMatchingRule(bundleId: processPath, processName: processName, executablePath: identity?.path, destination: "", port: 0, connectionProtocol: .udp, checkIpPort: false)
+        let known = !host.isEmpty && port != 0
+        let domains = known ? DNSMapStore.shared.domains(forIP: host) : []
+        let logDest = known ? (domains.first ?? host) : "unknown"
+        let logPort = known ? String(port) : "unknown"
+        let matchedRule = findMatchingRule(bundleId: processPath, processName: processName, executablePath: identity?.path, destination: host, port: port, connectionProtocol: .udp, checkIpPort: known, domains: domains)
 
         if let rule = matchedRule {
             let action = rule.action
             switch action {
             case "DIRECT":
-                sendLogToApp(protocol: "UDP", process: displayName, destination: "unknown", port: "unknown", proxy: "Direct")
+                sendLogToApp(protocol: "UDP", process: displayName, destination: logDest, port: logPort, proxy: "Direct")
                 return false
             case "BLOCK":
-                sendLogToApp(protocol: "UDP", process: displayName, destination: "unknown", port: "unknown", proxy: "BLOCK")
+                sendLogToApp(protocol: "UDP", process: displayName, destination: logDest, port: logPort, proxy: "BLOCK")
                 // a handled flow that is never closed stays pinned in the extension
                 flow.closeReadWithError(nil)
                 flow.closeWriteWithError(nil)
@@ -1037,7 +1046,7 @@ class AppProxyProvider: NETransparentProxyProvider {
             // no rule matched. as before, only log it when udp proxying is possible
             // at all, otherwise every mDNS/NTP flow would fill the log
             if hasAnySocks5 {
-                sendLogToApp(protocol: "UDP", process: displayName, destination: "unknown", port: "unknown", proxy: "Direct (no rule)")
+                sendLogToApp(protocol: "UDP", process: displayName, destination: logDest, port: logPort, proxy: "Direct (no rule)")
             }
             return false
         }
@@ -1888,8 +1897,7 @@ class AppProxyProvider: NETransparentProxyProvider {
         for (rule, m) in currentRules {
             guard rule.enabled else { continue }
 
-            // a loopback destination only matches rules that opt in (udp has no destination here and
-            // loopback udp is never delivered, see startProxy)
+            // a loopback destination only matches rules that opt in (loopback udp is never delivered, see startProxy)
             if checkIpPort && !rule.includeLocalhost && isLoopbackDestination { continue }
 
             if rule.ruleProtocol != .both && rule.ruleProtocol != connectionProtocol {
@@ -1898,7 +1906,7 @@ class AppProxyProvider: NETransparentProxyProvider {
 
             if m.processAll {
                 if m.hasHostFilter || m.hasPortFilter {
-                    // udp has no destination here, so a filtered wildcard can't match
+                    // no destination known, so a filtered wildcard can't match
                     if checkIpPort, m.matchesHost(ip: destination, domains: domainChars), m.matchesPort(port) {
                         return rule
                     }
@@ -1918,7 +1926,7 @@ class AppProxyProvider: NETransparentProxyProvider {
                         return rule
                     }
                 } else {
-                    // udp matches on process alone
+                    // no destination known: matches on the process alone
                     return rule
                 }
             }

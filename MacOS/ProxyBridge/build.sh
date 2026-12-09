@@ -79,6 +79,10 @@ cat > build/distribution.xml << 'EOF'
     <!-- without hostArchitectures the Installer on Apple silicon assumes an Intel-only package and offers to
          install Rosetta. the app and the extension are universal (verified above), so say so -->
     <options customize="never" require-scripts="false" hostArchitectures="x86_64,arm64"/>
+    <!-- the extension needs the macOS 15 UDP flow API, so refuse older systems -->
+    <allowed-os-versions>
+        <os-version min="15.0"/>
+    </allowed-os-versions>
     <choices-outline>
         <line choice="default">
             <line choice="com.interceptsuite.ProxyBridge"/>

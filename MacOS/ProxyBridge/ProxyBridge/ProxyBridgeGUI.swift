@@ -13,7 +13,6 @@ enum LoginItem {
     }
 
     static func applyToSystem(_ enabled: Bool) {
-        guard #available(macOS 13.0, *) else { return }
         do {
             if enabled, SMAppService.mainApp.status != .enabled {
                 try SMAppService.mainApp.register()

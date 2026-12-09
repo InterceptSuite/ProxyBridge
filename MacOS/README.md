@@ -249,12 +249,12 @@ Rules determine how network traffic is handled. Multiple rules can be created, a
 | Component | Description | Supports TCP | Supports UDP |
 |-----------|-------------|--------------|--------------|
 | Package Name | Application bundle identifier | Yes | Yes |
-| IP/Hostname | Destination IP address or domain | Yes | No* |
-| Port | Destination port number | Yes | No* |
+| IP/Hostname | Destination IP address or domain | Yes | Yes* |
+| Port | Destination port number | Yes | Yes* |
 | Protocol | TCP, UDP, or Both | Yes | Yes |
 | Action | PROXY, DIRECT, or BLOCK | Yes | Yes |
 
-**Note:** UDP rules only match on package name due to Apple API limitations. IP and port-based filtering is not available for UDP traffic.
+**Note:** For UDP, IP, hostname and port rules match the destination the flow started with: the peer of a connected socket (QUIC and most UDP clients), or the destination of the first datagram of a socket that uses `sendto`. The decision is made once per flow, so a socket that later sends to other destinations keeps it. If macOS gives no destination, the rule is matched on the package name alone.
 
 #### Actions
 
@@ -415,10 +415,10 @@ It runs in the foreground until you press **Ctrl+C**, which clears the rules and
    - Use `com.example.app` format instead of executable names
 
 2. **UDP Traffic Limitations**
-   - UDP rules can only match on package name
-   - Destination IP and port are not available for UDP traffic when not handled by the extension
-   - This is an Apple API limitation in the Network Extension framework
-   - UDP traffic that doesn't match a rule is passed to the OS directly and logged with "unknown" IP/port
+   - macOS tells the extension the destination a UDP flow started with: the peer of a connected socket (as QUIC does), or the first datagram's destination of a socket that uses `sendto`. Rules then match on package name, IP, hostname and port
+   - The decision is made once, when the flow starts. A socket that later sends to other destinations keeps it. If macOS gives no destination, the rule matches on the package name alone
+   - Apple gives the destination through `handleNewUDPFlow(_:initialRemoteFlowEndpoint:)` (macOS 15 and later)
+   - UDP traffic that doesn't match a rule is passed to the OS directly and logged with the destination, or "unknown" when there is none
 
 3. **System Traffic**
    - Some system processes may bypass the extension
@@ -427,16 +427,16 @@ It runs in the foreground until you press **Ctrl+C**, which clears the rules and
 ### Protocol Support
 
 - **TCP** - Full support with all rule matching criteria
-- **UDP** - Limited to package name matching only
+- **UDP** - Package name, plus IP, hostname and port of the destination the flow started with (decided once per flow)
 - **SOCKS5 UDP** - Supported when rules match and proxy through SOCKS5
 
 ## Building from Source
 
 ### Requirements
 
-- macOS 13.0 or later
-- Xcode 14.0 or later
-- Swift 5.7 or later
+- macOS 15.0 or later
+- Xcode 16.0 or later
+- Swift 6.0 or later
 - Valid Apple Developer account for code signing
 
 ### Build Steps
