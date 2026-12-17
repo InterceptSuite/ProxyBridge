@@ -61,7 +61,7 @@ ProxyBridge is a free, open-source proxy client (Proxifier alternative) for **Wi
 | Platform | Requirements |
 | -------- | ------------ |
 | Windows | Windows 10 or 11 (x64), or Windows Server 2016 or later (x64) |
-| macOS | macOS 13 or later, Intel (x64) and Apple silicon (ARM64) |
+| macOS | macOS 15 or later, Intel (x64) and Apple silicon (ARM64) |
 | Linux | x64 or ARM64, kernel 5.11 or later with BTF and cgroup v2 (Ubuntu 22.04, Debian 12, RHEL 9 and newer). WSL is not supported |
 | Android | Android 10 (API 29) or later |
 | iOS | iOS 16 or later |
@@ -81,9 +81,9 @@ ProxyBridge is a free, open-source proxy client (Proxifier alternative) for **Wi
 
 ## Screenshots
 
-- [macOS screenshots](MacOS/README.md#overview)
-- [Windows screenshots](Windows/README.md#usage)
-- [Linux screenshots](Linux/README.md#gui-application)
+- [macOS screenshots](MacOS/README.md#screenshots)
+- [Windows screenshots](Windows/README.md#screenshots)
+- [Linux screenshots](Linux/README.md#screenshots)
 - [iOS screenshots](iOS/README.md#screenshots)
 - [Android screenshots](Android/README.md#screenshots)
 
