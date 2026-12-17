@@ -81,9 +81,9 @@ ProxyBridge is a free, open-source proxy client (Proxifier alternative) for **Wi
 
 ## Screenshots
 
-- [macOS screenshots](MacOS/README.md#overview)
-- [Windows screenshots](Windows/README.md#usage)
-- [Linux screenshots](Linux/README.md#gui-application)
+- [macOS screenshots](MacOS/README.md#screenshots)
+- [Windows screenshots](Windows/README.md#screenshots)
+- [Linux screenshots](Linux/README.md#screenshots)
 - [iOS screenshots](iOS/README.md#screenshots)
 - [Android screenshots](Android/README.md#screenshots)
 
