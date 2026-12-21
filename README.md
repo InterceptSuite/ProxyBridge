@@ -30,6 +30,7 @@ ProxyBridge is a free, open-source proxy client (Proxifier alternative) for **Wi
 
 ## Table of Contents
 
+- [Sponsors](#sponsors)
 - [Download](#download)
 - [Features](#features)
 - [Screenshots](#screenshots)
@@ -45,6 +46,16 @@ ProxyBridge is a free, open-source proxy client (Proxifier alternative) for **Wi
     <img src="https://img.shields.io/static/v1?label=Sponsor&message=%E2%9D%A4&logo=GitHub&color=%23fe8e86" alt="Sponsor InterceptSuite" width="230" height="50">
   </a>
 </p>
+
+## Sponsors
+
+<p align="center">
+  <a href="https://mangoproxy.com/prod-isp-static/?utm_source=interceptsuite&amp;utm_medium=partner&amp;utm_campaign=interceptsuite_github">
+    <img src="img/sponsors/mangoproxy.png" alt="MangoProxy - Premium Proxies. Limitless Possibilities." width="800">
+  </a>
+</p>
+
+**[MangoProxy](https://mangoproxy.com/prod-isp-static/?utm_source=interceptsuite&utm_medium=partner&utm_campaign=interceptsuite_github)** - reliable residential, ISP, datacenter and mobile proxies with coverage in 200+ countries and HTTP(S)/SOCKS5 support, built for web scraping, automation and data collection. Use promo code **SUITE** for 7% off Static ISP proxies.
 
 ## Download
 
