@@ -1980,7 +1980,7 @@ class AppProxyProvider: NETransparentProxyProvider {
         for (rule, m) in currentRules {
             guard rule.enabled else { continue }
 
-            // a loopback destination only matches rules that opt in (loopback udp is never delivered, see startProxy)
+            // a loopback destination only matches rules that opt in (loopback TCP/UDP is delivered only while its Capture Localhost switch is on, see applyNetworkSettings)
             if checkIpPort && !rule.includeLocalhost && isLoopbackDestination { continue }
 
             if rule.ruleProtocol != .both && rule.ruleProtocol != connectionProtocol {
