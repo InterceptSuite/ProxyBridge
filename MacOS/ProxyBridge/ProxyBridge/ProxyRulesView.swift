@@ -438,6 +438,14 @@ struct RuleEditorView: View {
 
     private var isEditMode: Bool { existingRule != nil }
 
+    // the Proxy-menu switches this rule's "include localhost" needs, and that are off
+    private var offLocalhostSwitches: [String] {
+        var off: [String] = []
+        if selectedProtocol != "UDP" && !viewModel.captureLocalhostTCP { off.append("Capture Localhost TCP") }
+        if selectedProtocol != "TCP" && !viewModel.captureLocalhostUDP { off.append("Capture Localhost UDP") }
+        return off
+    }
+
     init(viewModel: ProxyBridgeViewModel, existingRule: ProxyRule? = nil, onCommit: @escaping (ProxyRule) -> Void) {
         self.viewModel = viewModel
         self.existingRule = existingRule
@@ -508,13 +516,20 @@ struct RuleEditorView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Toggle("Include localhost traffic (127.0.0.1, ::1)", isOn: $includeLocalhost)
                             .fontWeight(.medium)
-                        Text("Off: connections to this Mac itself are never touched by this rule. On: they can match it too, so a browser can be sent to a local server through the proxy. TCP only. Do not use it with * on a proxy that runs on this Mac, that proxy's own traffic would loop.")
+                        Text("Off: connections to this Mac itself are never touched by this rule. On: they can match it too, so a browser can be sent to a local server through the proxy. Do not use it with * on a proxy that runs on this Mac, that proxy's own traffic would loop.")
                             .font(.caption).foregroundColor(.secondary)
+                        if includeLocalhost && !offLocalhostSwitches.isEmpty {
+                            HStack(alignment: .top, spacing: 4) {
+                                Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.orange)
+                                Text("This does nothing while \(offLocalhostSwitches.joined(separator: " and ")) is off in the Proxy menu: ProxyBridge never sees that local traffic.")
+                                    .font(.caption).foregroundColor(.secondary)
+                            }
+                        }
                     }
 
                     HStack(spacing: 4) {
                         Image(systemName: "info.circle").foregroundColor(.secondary)
-                        Text("Target hosts and ports only apply to TCP. UDP rules match on the app (bundle id) only.")
+                        Text("For UDP, target hosts and ports match the destination the flow started with. If macOS gives none, the rule matches the app only.")
                             .font(.caption).foregroundColor(.secondary)
                     }
 
