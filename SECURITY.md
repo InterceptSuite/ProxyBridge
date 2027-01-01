@@ -7,7 +7,7 @@ We actively support the following versions of ProxyBridge with security updates.
 | Platform | Supported version | Supported          |
 | -------- | ----------------- | ------------------ |
 | Windows  | 4.4.x             | :white_check_mark: |
-| macOS    | 4.3.x             | :white_check_mark: |
+| macOS    | 4.4.x             | :white_check_mark: |
 | Linux    | 4.2.x             | :white_check_mark: |
 
 Older releases are **not supported** and do not receive security updates:
@@ -15,7 +15,7 @@ Older releases are **not supported** and do not receive security updates:
 | Platform | Not supported            |
 | -------- | ------------------------ |
 | Windows  | 4.3.x and earlier        |
-| macOS    | 4.2.x and earlier        |
+| macOS    | 4.3.x and earlier        |
 | Linux    | 4.1.x and earlier        |
 
 **Note:** Only the latest release line of each platform receives security updates. Please upgrade to the latest version of your platform to ensure you have all security fixes.

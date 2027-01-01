@@ -92,9 +92,11 @@ cat > build/distribution.xml << 'EOF'
     <choice id="com.interceptsuite.ProxyBridge" visible="false">
         <pkg-ref id="com.interceptsuite.ProxyBridge"/>
     </choice>
-    <pkg-ref id="com.interceptsuite.ProxyBridge" version="4.3.0" onConclusion="none">temp.pkg</pkg-ref>
+    <pkg-ref id="com.interceptsuite.ProxyBridge" version="@VERSION@" onConclusion="none">temp.pkg</pkg-ref>
 </installer-gui-script>
 EOF
+# the heredoc is quoted, so the version goes in here: one place to bump, no copy to forget
+sed -i '' "s/@VERSION@/$VERSION/" build/distribution.xml
 
 productbuild \
     --distribution build/distribution.xml \
