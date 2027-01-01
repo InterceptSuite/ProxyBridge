@@ -46,5 +46,5 @@ dependencies {
 
     testImplementation 'junit:junit:4.13.2'
     // the Android jar only has stubs of org.json, tests on the JVM need the real thing
-    testImplementation 'org.json:json:20250517'
+    testImplementation 'org.json:json:20261213'
 }
