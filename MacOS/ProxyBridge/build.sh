@@ -3,7 +3,7 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-VERSION="4.3.0"
+VERSION="4.4.0"
 
 # the pkg name/version here and the version shown in the app (About page, bundle)
 # come from different places, make a mismatch fail the build instead of shipping it
