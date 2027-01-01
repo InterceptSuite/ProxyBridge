@@ -270,13 +270,13 @@ static void reply_u64(struct client *c, const char *id, uint64_t v)
 // ---- profile store ---------------------------------------------------------------------------------------------------------
 static bool ensure_dir(const char *dir)
 {
-    struct stat st;
-    if (stat(dir, &st) == -1) {
-        if (mkdir(dir, 0700) != 0 && errno != EEXIST) return false;
-    } else if (chmod(dir, 0700) != 0) {
-        return false;
-    }
-    return true;
+    if (mkdir(dir, 0700) != 0 && errno != EEXIST) return false;
+    // chmod the directory that was opened, not the name: nothing is checked first, so nothing can be swapped in between
+    int fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) return false;
+    bool ok = fchmod(fd, 0700) == 0;
+    close(fd);
+    return ok;
 }
 
 static bool ensure_store(void)
@@ -778,9 +778,12 @@ static void handle(struct client *c, pb_msg *m)
         NEED(0);
         char path[4400];
         snprintf(path, sizeof path, "%s/config.ini", pbp_config_dir());
+        // open first, then look at the file that was opened (not the name), and never follow a link
         struct stat lst;
-        FILE *lf = lstat(path, &lst) == 0 && S_ISREG(lst.st_mode) && lst.st_size <= (1 << 20) ? fopen(path, "rb") : NULL;
-        if (!lf) { reply_err(c, id, "none"); return; }
+        int lfd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        FILE *lf = NULL;
+        if (lfd >= 0 && fstat(lfd, &lst) == 0 && S_ISREG(lst.st_mode) && lst.st_size <= (1 << 20)) lf = fdopen(lfd, "rb");
+        if (!lf) { if (lfd >= 0) close(lfd); reply_err(c, id, "none"); return; }
         char *lbuf = malloc((size_t)lst.st_size + 1);
         size_t ln = lbuf ? fread(lbuf, 1, (size_t)lst.st_size, lf) : 0;
         fclose(lf);

@@ -78,6 +78,17 @@ struct ProxyBridgeGUIApp: App {
                     get: { viewModel.isDNSEnabled },
                     set: { _ in viewModel.toggleDNS() }
                 ))
+
+                // app wide, not in the profile. off: traffic to this Mac itself never reaches ProxyBridge, so
+                // no rule can match it. UDP is off by default (see LocalhostCapture)
+                Toggle("Capture Localhost TCP", isOn: Binding(
+                    get: { viewModel.captureLocalhostTCP },
+                    set: { _ in viewModel.toggleLocalhostCapture(udp: false) }
+                ))
+                Toggle("Capture Localhost UDP", isOn: Binding(
+                    get: { viewModel.captureLocalhostUDP },
+                    set: { _ in viewModel.toggleLocalhostCapture(udp: true) }
+                ))
             }
 
             CommandMenu("Profile") {

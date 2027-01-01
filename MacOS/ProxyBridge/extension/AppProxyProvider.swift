@@ -586,56 +586,136 @@ class AppProxyProvider: NETransparentProxyProvider {
         logQueueLock.unlock()
     }
 
-    override func startProxy(options: [String : Any]?, completionHandler: @escaping (Error?) -> Void) {
-        let settings = NETransparentProxyNetworkSettings(tunnelRemoteAddress: "127.0.0.1")
-        
-        let allTrafficRule = NENetworkRule(
-            remoteNetwork: nil,
-            remotePrefix: 0,
-            localNetwork: nil,
-            localPrefix: 0,
-            protocol: .any,
-            direction: .outbound
-        )
-        
-        // a rule with no address matches everything except loopback, so the loopback networks are named
-        // explicitly. TCP only: a udp flow has no destination when it arrives, so it could not be told
-        // apart from other udp. A loopback connection only matches a rule that has "include localhost"
-        // ticked, anything else goes direct and shows up in the connection log.
-        let loopbackV4 = NENetworkRule(
-            remoteNetwork: NWHostEndpoint(hostname: "127.0.0.0", port: "0"),
-            remotePrefix: 8,
-            localNetwork: nil,
-            localPrefix: 0,
-            protocol: .TCP,
-            direction: .outbound
-        )
-        let loopbackV6 = NENetworkRule(
-            remoteNetwork: NWHostEndpoint(hostname: "::1", port: "0"),
-            remotePrefix: 128,
-            localNetwork: nil,
-            localPrefix: 0,
-            protocol: .TCP,
-            direction: .outbound
-        )
+    // Broadcast, multicast and link-local traffic is left to the OS, like the Windows and Linux apps ("always direct").
+    // A UDP socket that sends one datagram and closes at once is torn down by macOS before the extension is asked,
+    // and that datagram is lost, so these destinations (discovery, Wake-on-LAN, Bonjour, Sidecar) are kept out of the
+    // capture. Everything else is still captured, logged and matched.
+    private static let osHandledNetworks: [(String, Int)] = [
+        ("255.255.255.255", 32), ("224.0.0.0", 4), ("169.254.0.0", 16), ("ff00::", 8), ("fe80::", 10)
+    ]
+    private static let loopbackNetworks: [(String, Int)] = [("127.0.0.0", 8), ("::1", 128)]
 
-        settings.includedNetworkRules = [allTrafficRule, loopbackV4, loopbackV6]
+    // what the network settings are built from. changes from the app (setLocalhostCapture) and from the network
+    // (path monitor), so it is only touched under networkLock
+    private let networkLock = NSLock()
+    private var osHandledBroadcasts: [String] = []
+    private var captureLocalhostTCP = true
+    private var captureLocalhostUDP = false
+    private var pathMonitor: NWPathMonitor?
+
+    // the directed broadcast address (192.168.1.255) of every up IPv4 interface
+    private static func directedBroadcasts() -> [String] {
+        var list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0, let first = list else { return [] }
+        defer { freeifaddrs(list) }
+        var found = Set<String>()
+        for ifa in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            let flags = Int32(ifa.pointee.ifa_flags)
+            guard flags & IFF_UP != 0, flags & IFF_BROADCAST != 0, flags & IFF_LOOPBACK == 0,
+                  let dst = ifa.pointee.ifa_dstaddr, dst.pointee.sa_family == sa_family_t(AF_INET) else { continue }
+            var addr = dst.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
+            var buf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+            if inet_ntop(AF_INET, &addr, &buf, socklen_t(INET_ADDRSTRLEN)) != nil { found.insert(String(cString: buf)) }
+        }
+        return found.sorted()
+    }
+
+    private static func networkRule(_ network: (String, Int), _ proto: NENetworkRule.`Protocol`) -> NENetworkRule {
+        NENetworkRule(remoteNetwork: NWHostEndpoint(hostname: network.0, port: "0"), remotePrefix: network.1,
+                      localNetwork: nil, localPrefix: 0, protocol: proto, direction: .outbound)
+    }
+
+    // applies the current settings. `completion` gets the error, if any
+    private func applyNetworkSettings(_ completion: @escaping (Error?) -> Void) {
+        networkLock.lock()
+        let broadcasts = osHandledBroadcasts, tcp = captureLocalhostTCP, udp = captureLocalhostUDP
+        networkLock.unlock()
+
+        let settings = NETransparentProxyNetworkSettings(tunnelRemoteAddress: "127.0.0.1")
+        // everything except loopback, which a rule with no address does not match. loopback is added on its own,
+        // for the protocols the user chose to capture. A loopback flow only matches a rule that has "include
+        // localhost" ticked, anything else goes direct and shows up in the connection log.
+        var included = [NENetworkRule(remoteNetwork: nil, remotePrefix: 0, localNetwork: nil, localPrefix: 0,
+                                      protocol: .any, direction: .outbound)]
+        let loopbackProtocol: NENetworkRule.`Protocol`?
+        switch (tcp, udp) {
+        case (true, true): loopbackProtocol = .any
+        case (true, false): loopbackProtocol = .TCP
+        case (false, true): loopbackProtocol = .UDP
+        case (false, false): loopbackProtocol = nil
+        }
+        if let proto = loopbackProtocol {
+            included += AppProxyProvider.loopbackNetworks.map { AppProxyProvider.networkRule($0, proto) }
+        }
+        settings.includedNetworkRules = included
+        settings.excludedNetworkRules = (AppProxyProvider.osHandledNetworks + broadcasts.map { ($0, 32) })
+            .map { AppProxyProvider.networkRule($0, .any) }
+        setTunnelNetworkSettings(settings, completionHandler: completion)
+    }
+
+    override func startProxy(options: [String : Any]?, completionHandler: @escaping (Error?) -> Void) {
+        networkLock.lock()
+        osHandledBroadcasts = AppProxyProvider.directedBroadcasts()
+        networkLock.unlock()
 
         startUDPSweepTimer()
         diag("Tunnel starting")
 
-        self.setTunnelNetworkSettings(settings) { [weak self] error in
+        applyNetworkSettings { [weak self] error in
             if let error = error {
                 self?.diag("Could not apply the tunnel network settings: \(error.localizedDescription)", level: "ERROR")
             } else {
                 self?.diag("Tunnel started")
+                self?.watchBroadcastAddresses()
             }
             completionHandler(error)
         }
     }
-    
+
+    // a new network (another subnet) has another broadcast address, so the exclusion is applied again when it changes
+    private func watchBroadcastAddresses() {
+        pathMonitor?.cancel()
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] _ in
+            guard let self = self else { return }
+            let now = AppProxyProvider.directedBroadcasts()
+            self.networkLock.lock()
+            let previous = self.osHandledBroadcasts
+            self.osHandledBroadcasts = now
+            self.networkLock.unlock()
+            guard now != previous else { return }
+            self.applyNetworkSettings { error in
+                guard let error = error else { return }
+                // keep the old list so the next network change tries again
+                self.networkLock.lock()
+                self.osHandledBroadcasts = previous
+                self.networkLock.unlock()
+                self.diag("Could not refresh the tunnel network settings: \(error.localizedDescription)", level: "ERROR")
+            }
+        }
+        monitor.start(queue: DispatchQueue.global(qos: .utility))
+        pathMonitor = monitor
+    }
+
+    // the app's choice of which localhost traffic to capture. the settings are applied again only when it changed
+    private func setLocalhostCapture(tcp: Bool, udp: Bool) {
+        networkLock.lock()
+        let changed = tcp != captureLocalhostTCP || udp != captureLocalhostUDP
+        captureLocalhostTCP = tcp
+        captureLocalhostUDP = udp
+        networkLock.unlock()
+        guard changed else { return }
+        applyNetworkSettings { [weak self] error in
+            if let error = error {
+                self?.diag("Could not apply the localhost capture setting: \(error.localizedDescription)", level: "ERROR")
+            }
+        }
+    }
+
     override func stopProxy(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
         diag("Tunnel stopping: \(ProviderDiagnostics.text(for: reason))")
+        pathMonitor?.cancel()
+        pathMonitor = nil
         udpSweepTimer?.cancel()
         udpSweepTimer = nil
         sweepHandshakes(all: true)
@@ -794,6 +874,9 @@ class AppProxyProvider: NETransparentProxyProvider {
                 logQueueLock.unlock()
                 completionHandler?(nil)
             }
+        case "setLocalhostCapture":
+            setLocalhostCapture(tcp: message["tcp"] as? Bool ?? true, udp: message["udp"] as? Bool ?? false)
+            completionHandler?(try? JSONSerialization.data(withJSONObject: ["status": "ok"]))
         case "setTrafficLogging":
             if let enabled = message["enabled"] as? Bool {
                 trafficLoggingEnabled = enabled

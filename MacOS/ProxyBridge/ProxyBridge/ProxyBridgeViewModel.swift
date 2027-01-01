@@ -12,6 +12,9 @@ class ProxyBridgeViewModel: NSObject, ObservableObject {
     // the system DNS proxy lets the extension learn which names belong to which addresses, which
     // host name rules and "send hostname" need. per profile, on by default
     @Published var isDNSEnabled = true
+    // hand traffic to this Mac itself to ProxyBridge, for TCP and for UDP. app wide, see LocalhostCapture
+    @Published private(set) var captureLocalhostTCP = LocalhostCapture.tcp
+    @Published private(set) var captureLocalhostUDP = LocalhostCapture.udp
     // the proxy rules set to "Default" use (issue #274). per profile. nil, or an id that no longer exists,
     // means the first proxy. see DefaultProxy
     @Published private(set) var defaultProxyId: String?
@@ -193,6 +196,17 @@ class ProxyBridgeViewModel: NSObject, ObservableObject {
         isDNSEnabled.toggle()
         UserDefaults.standard.set(isDNSEnabled, forKey: "dnsEnabled")
         applyDNSProxy()
+    }
+
+    func toggleLocalhostCapture(udp: Bool) {
+        if udp { captureLocalhostUDP.toggle() } else { captureLocalhostTCP.toggle() }
+        LocalhostCapture.save(tcp: captureLocalhostTCP, udp: captureLocalhostUDP)
+        sendLocalhostCaptureToExtension()
+    }
+
+    private func sendLocalhostCaptureToExtension() {
+        guard let session = tunnelSession, let data = try? JSONSerialization.data(withJSONObject: LocalhostCapture.message) else { return }
+        try? session.sendProviderMessage(data) { _ in }
     }
 
     private func sendTrafficLoggingToExtension(_ enabled: Bool) {
@@ -816,6 +830,7 @@ class ProxyBridgeViewModel: NSObject, ObservableObject {
     private func setupLogPolling(session: NETunnelProviderSession) {
         tunnelSession = session
         sendTrafficLoggingToExtension(isTrafficLoggingEnabled)
+        sendLocalhostCaptureToExtension()
         updatePollingState()
     }
     

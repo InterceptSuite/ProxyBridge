@@ -167,5 +167,16 @@ int main(void)
       ProxyBridge_DeleteProxyConfig(six); ProxyBridge_DeleteProxyConfig(ch); ProxyBridge_DeleteProxyConfig(h1);
     }
 
+    /* 12. broadcast detection looks at the network, not at a last octet of 255 (issue #332) */
+    CHECK(directed_broadcast(ip4("192.168.1.10"), 24) == ip4("192.168.1.255"));
+    CHECK(directed_broadcast(ip4("10.20.0.7"), 23)    == ip4("10.20.1.255"));           /* the /23 of the report */
+    CHECK(directed_broadcast(ip4("10.20.0.7"), 23)    != ip4("10.20.0.255"));           /* .0.255 is a normal host there */
+    CHECK(directed_broadcast(ip4("10.5.5.5"), 8)      == ip4("10.255.255.255"));
+    CHECK(directed_broadcast(ip4("192.168.1.130"), 26) == ip4("192.168.1.191"));
+    CHECK(directed_broadcast(ip4("10.0.0.1"), 31) == 0 && directed_broadcast(ip4("10.0.0.1"), 32) == 0 && directed_broadcast(ip4("10.0.0.1"), 0) == 0);
+    broadcasts_refresh();                                                              /* the real interfaces of this PC */
+    CHECK(is_broadcast_or_multicast(ip4("255.255.255.255")) && is_broadcast_or_multicast(ip4("224.0.0.251")) && is_broadcast_or_multicast(ip4("169.254.1.1")));
+    CHECK(!is_broadcast_or_multicast(ip4("8.8.8.255")) && !is_broadcast_or_multicast(ip4("8.8.8.254")) && !is_broadcast_or_multicast(ip4("203.0.113.255")));
+
     return pbtest_done("test_engine");
 }

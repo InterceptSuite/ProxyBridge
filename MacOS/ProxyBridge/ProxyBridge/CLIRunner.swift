@@ -313,6 +313,7 @@ final class CLIRunner: NSObject, OSSystemExtensionRequestDelegate {
         started = true
 
         // same messages, same order as the GUI: logging, proxies, then the rules in one step
+        send(LocalhostCapture.message)
         send(["action": "setTrafficLogging", "enabled": verbose >= 2]) { _ in
             self.send(["action": "setProxyConfigs", "configs": self.proxyMessages()]) { _ in
                 let proxyIds = self.profile.proxies.map { $0.id }
