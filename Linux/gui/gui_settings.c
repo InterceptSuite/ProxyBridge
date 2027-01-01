@@ -61,7 +61,9 @@ static bool chain_engine_ids(char *const *names, int n, char *out, size_t size) 
     for (int k = 0; k < n; k++) {
         ProxyData *h = find_proxy_by_name(names[k]);
         if (!h || !h->id || h->type == PROXY_TYPE_CHAIN) return false;
-        len += (size_t)snprintf(out + len, size - len, "%s%u", k ? "," : "", h->id);
+        int w = snprintf(out + len, size - len, "%s%u", k ? "," : "", h->id);
+        if (w < 0 || (size_t)w >= size - len) return false;     // would not fit, and size - len must never wrap around
+        len += (size_t)w;
     }
     return n >= 2;
 }

@@ -476,12 +476,11 @@ Profile *profile_import(const char *path, char *err, size_t errlen) {
 }
 
 static bool ensure_private_dir(const char *dir) {
-    struct stat st;
-    if (stat(dir, &st) == -1) {
-        if (g_mkdir_with_parents(dir, 0700) != 0) { perror("failed to create config dir"); return false; }
-    } else if (chmod(dir, 0700) != 0) {
-        perror("chmod config dir failed");
-    }
+    if (g_mkdir_with_parents(dir, 0700) != 0) { perror("failed to create config dir"); return false; }   // 0 when it exists
+    // chmod the directory that was opened, not the name: nothing is checked first, so nothing can be swapped in between
+    int fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0 || fchmod(fd, 0700) != 0) perror("chmod config dir failed");
+    if (fd >= 0) close(fd);
     return true;
 }
 
