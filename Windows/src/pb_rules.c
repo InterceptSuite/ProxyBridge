@@ -544,6 +544,106 @@ static BOOL rule_host_match_v6(const PROCESS_RULE *rule, const UINT8 dest_ip6[16
     return has_dom && dst_domain != NULL && dst_domain[0] != '\0' && match_domain_list(rule->target_domains, dst_domain);
 }
 
+// Directed broadcast addresses (192.168.1.255 on a /24) of the up IPv4 interfaces. A last octet of 255 does not make an
+// address a broadcast: it depends on the network prefix, 10.20.0.255 is a normal host on a /23 and 8.8.8.255 is a
+// public host. Addresses are held like everywhere else here: the first octet in the low byte.
+#define PB_MAX_BROADCASTS 64
+static UINT32 g_broadcasts[PB_MAX_BROADCASTS];
+static UINT32 g_broadcast_count = 0;
+static SRWLOCK g_broadcast_lock = SRWLOCK_INIT;
+static SRWLOCK g_broadcast_refresh_lock = SRWLOCK_INIT;   // one refresh at a time, so an older read cannot overwrite a newer one
+static HANDLE g_broadcast_watch = NULL;         // the address change notification, NULL when not registered
+
+// the broadcast address of `addr` on a network of `prefix` bits, 0 when that network has none (/31, /32)
+UINT32 directed_broadcast(UINT32 addr, ULONG prefix)
+{
+    if (prefix < 1 || prefix > 30) return 0;
+    UINT32 host_mask = htonl(0xFFFFFFFFu >> prefix);    // the host part, in the same byte order as addr
+    return addr | host_mask;
+}
+
+// reads the interfaces again. Runs at start and from the address change notification, never on a packet thread
+static void refresh_locked(void);
+
+void broadcasts_refresh(void)
+{
+    AcquireSRWLockExclusive(&g_broadcast_refresh_lock);
+    refresh_locked();
+    ReleaseSRWLockExclusive(&g_broadcast_refresh_lock);
+}
+
+static void refresh_locked(void)
+{
+    UINT32 found[PB_MAX_BROADCASTS];
+    UINT32 count = 0;
+    ULONG size = 16384;
+    IP_ADAPTER_ADDRESSES *list = NULL;
+    ULONG rc = ERROR_BUFFER_OVERFLOW;
+    for (int attempt = 0; attempt < 3 && rc == ERROR_BUFFER_OVERFLOW; attempt++)
+    {
+        free(list);
+        list = (IP_ADAPTER_ADDRESSES *)malloc(size);
+        if (!list) return;
+        rc = GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER, NULL, list, &size);
+    }
+    // on failure the old list stays, better a stale broadcast address than none
+    if (rc != NO_ERROR) { free(list); return; }
+
+    for (IP_ADAPTER_ADDRESSES *a = list; a; a = a->Next)
+    {
+        if (a->OperStatus != IfOperStatusUp || a->IfType == IF_TYPE_SOFTWARE_LOOPBACK) continue;
+        for (IP_ADAPTER_UNICAST_ADDRESS *u = a->FirstUnicastAddress; u; u = u->Next)
+        {
+            if (!u->Address.lpSockaddr || u->Address.lpSockaddr->sa_family != AF_INET) continue;
+            UINT32 bcast = directed_broadcast(((SOCKADDR_IN *)u->Address.lpSockaddr)->sin_addr.S_un.S_addr, u->OnLinkPrefixLength);
+            if (bcast && count < PB_MAX_BROADCASTS) found[count++] = bcast;
+        }
+    }
+    free(list);
+
+    AcquireSRWLockExclusive(&g_broadcast_lock);
+    memcpy(g_broadcasts, found, count * sizeof(UINT32));
+    g_broadcast_count = count;
+    ReleaseSRWLockExclusive(&g_broadcast_lock);
+}
+
+static VOID CALLBACK on_address_change(PVOID context, PMIB_UNICASTIPADDRESS_ROW row, MIB_NOTIFICATION_TYPE type)
+{
+    (void)context; (void)row; (void)type;
+    broadcasts_refresh();
+}
+
+// shortcut: only an address being added or removed is noticed, not an adapter losing its link while keeping its address,
+// so that adapter's broadcast address stays known until the address goes. Harmless: it stays "always direct"
+void broadcasts_watch_start(void)
+{
+    if (g_broadcast_watch) return;
+    if (NotifyUnicastIpAddressChange(AF_INET, on_address_change, NULL, FALSE, &g_broadcast_watch) != NO_ERROR)
+    {
+        g_broadcast_watch = NULL;
+        return;
+    }
+    broadcasts_refresh();       // an address added between Start's first read and this registration would be missed
+}
+
+// waits for a running callback, so none runs after the engine is stopped or unloaded
+void broadcasts_watch_stop(void)
+{
+    if (!g_broadcast_watch) return;
+    CancelMibChangeNotify2(g_broadcast_watch);
+    g_broadcast_watch = NULL;
+}
+
+static BOOL is_local_directed_broadcast(UINT32 ip)
+{
+    BOOL found = FALSE;
+    AcquireSRWLockShared(&g_broadcast_lock);
+    for (UINT32 i = 0; i < g_broadcast_count && !found; i++)
+        found = g_broadcasts[i] == ip;
+    ReleaseSRWLockShared(&g_broadcast_lock);
+    return found;
+}
+
 BOOL is_broadcast_or_multicast(UINT32 ip)
 {
     // note: Localhost (127.x.x.x) is now supported for proxying
@@ -560,8 +660,8 @@ BOOL is_broadcast_or_multicast(UINT32 ip)
     if (ip == 0xFFFFFFFF)
         return TRUE;
 
-    // x.x.x.255
-    if ((ip & 0xFF000000) == 0xFF000000)
+    // the broadcast address of a network this PC is on, taking the network prefix into account
+    if (is_local_directed_broadcast(ip))
         return TRUE;
 
     // Multicast: 224.0.0.0 - 239.255.255.255 (first octet 224-239)

@@ -1198,6 +1198,7 @@ PROXYBRIDGE_API BOOL ProxyBridge_Start(void)
     InitializeSRWLock(&lock);
     dns_cache_init();
     udp_direct_reset();
+    broadcasts_refresh();
 
     // If domain rules were configured before start, flush the OS DNS cache so the very
     // first connections re-resolve on the wire and populate our IP->hostname snoop cache.
@@ -1343,6 +1344,7 @@ PROXYBRIDGE_API BOOL ProxyBridge_Start(void)
         }
     }
 
+    broadcasts_watch_start();        // after the last way Start can fail, Stop is what cancels it
     update_has_active_rules();
 
     log_message("ProxyBridge started");
@@ -1379,6 +1381,7 @@ PROXYBRIDGE_API BOOL ProxyBridge_Stop(void)
 
     running = FALSE;
 
+    broadcasts_watch_stop();
     sockmap_stop();
 
     if (windivert_handle != INVALID_HANDLE_VALUE)
