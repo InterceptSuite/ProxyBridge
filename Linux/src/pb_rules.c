@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <stdarg.h>
 #include <netinet/in.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -384,12 +385,39 @@ bool pb_rule_match_dest(const struct pb_rule *r, int family, const uint8_t addr1
     return false;
 }
 
+#define PB_BCAST_MAX 16
+static pthread_mutex_t bcast_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint32_t bcast_list[PB_BCAST_MAX];
+static size_t bcast_n;
+
+void pb_bcast_set(const uint32_t *list, size_t n)
+{
+    if (n > PB_BCAST_MAX) n = PB_BCAST_MAX;
+    pthread_mutex_lock(&bcast_lock);
+    if (n) memcpy(bcast_list, list, n * sizeof *list);
+    bcast_n = n;
+    pthread_mutex_unlock(&bcast_lock);
+}
+
+static bool is_local_broadcast(const uint8_t a[16])
+{
+    uint32_t ip;
+    memcpy(&ip, a + 12, sizeof ip);
+    bool found = false;
+    pthread_mutex_lock(&bcast_lock);
+    for (size_t i = 0; i < bcast_n && !found; i++) found = bcast_list[i] == ip;
+    pthread_mutex_unlock(&bcast_lock);
+    return found;
+}
+
 bool pb_implicit_direct(int family, const uint8_t a[16], uint16_t port, int ipproto, bool dns_via_proxy)
 {
     if (family == AF_INET) {
         if (a[12] == 127) return true;                                  // loopback
         if (a[12] >= 224) return true;                                  // multicast + reserved + broadcast
         if (a[12] == 0) return true;                                    // 0.0.0.0/8
+        if (a[12] == 169 && a[13] == 254) return true;                  // link-local
+        if (is_local_broadcast(a)) return true;                         // 192.168.1.255 on a /24
     } else {
         static const uint8_t lo[16] = { [15] = 1 };
         if (!memcmp(a, lo, 16)) return true;                            // ::1

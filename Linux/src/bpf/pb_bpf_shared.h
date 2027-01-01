@@ -14,6 +14,7 @@ typedef uint8_t pb_u8; typedef uint16_t pb_u16; typedef uint32_t pb_u32; typedef
 #define PB_RULES_PER_CLASS  16
 #define PB_BPF_MAX_V4       4
 #define PB_BPF_MAX_PORT     4
+#define PB_MAX_BCAST        16     // directed broadcast addresses of the local networks
 
 #define PB_RF_ANY_HOST      0x01
 #define PB_RF_ANY_PORT      0x02
@@ -35,6 +36,8 @@ struct pb_cfg {
     pb_u32 dns_tap;         // a domain rule exists
     pb_u32 n_exempt;        // entries in the exempt map
     pb_u32 n_localhost;     // rules that proxy loopback traffic; 0 keeps every loopback connection out of the rule walk
+    pb_u32 n_bcast;         // valid entries in bcast
+    pb_u32 bcast[PB_MAX_BCAST];   // directed broadcast addresses (192.168.1.255 on a /24), network order
     pb_u16 tcp_port, udp_port;
     pb_u64 netns;           // network namespace of the relay; other namespaces are ignored (0 = unknown)
 };

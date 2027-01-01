@@ -53,6 +53,8 @@ bool pb_rule_has_domains(const struct pb_rule *r);
 bool pb_domain_match(const char *pattern, const char *name);   // case-insensitive; glob if it contains * or ?, else exact
 
 // Destinations that are never redirected (loopback, multicast, broadcast, DHCP, DNS when !dns_via_proxy).
+// Directed broadcast addresses of the local networks (network byte order), replaced as a whole. They are never redirected.
+void pb_bcast_set(const uint32_t *list, size_t n);
 bool pb_implicit_direct(int family, const uint8_t addr16[16], uint16_t port, int ipproto, bool dns_via_proxy);
 
 // First enabled matching rule wins. Returns the index of the matching rule or -1 (no rule: DIRECT).
