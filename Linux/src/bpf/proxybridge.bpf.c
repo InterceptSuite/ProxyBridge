@@ -108,6 +108,13 @@ static __always_inline int implicit_direct(const struct pb_orig *o)
     const __u8 *a = o->addr;
     if (o->family == AF_INET) {
         if (a[12] == 127 || a[12] == 0 || a[12] >= 224) return 1;
+        if (a[12] == 169 && a[13] == 254) return 1;     // link-local
+        __u32 ip = *(const __u32 *)(a + 12);
+        #pragma unroll
+        for (int i = 0; i < PB_MAX_BCAST; i++) {
+            if (i >= cfg.n_bcast) break;
+            if (cfg.bcast[i] == ip) return 1;           // broadcast address of a local network
+        }
     } else {
         if (a[0] == 0xff || (a[0] == 0xfe && (a[1] & 0xc0) == 0x80)) return 1;
         int loopback = a[15] == 1;

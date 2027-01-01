@@ -3,6 +3,9 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -99,13 +102,48 @@ static int on_event(void *ctx, void *data, size_t len)
     return 0;
 }
 
+// Broadcast addresses of the up interfaces, given by the kernel so no prefix maths is needed. Caller holds G.lock.
+// shortcut: re-read every BCAST_POLL_MS by the event thread instead of an rtnetlink address subscription;
+// a new address is direct within that time. Move to netlink if that window ever matters.
+#define BCAST_POLL_MS 5000
+static void bcast_refresh(bool force)
+{
+    static uint32_t last[PB_MAX_BCAST];
+    static size_t nlast;
+    uint32_t found[PB_MAX_BCAST];
+    size_t n = 0;
+    struct ifaddrs *list, *ifa;
+    if (getifaddrs(&list) != 0) return;     // keep the old list, better stale than none
+    for (ifa = list; ifa && n < PB_MAX_BCAST; ifa = ifa->ifa_next) {
+        if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET || !ifa->ifa_broadaddr) continue;
+        if ((ifa->ifa_flags & (IFF_UP | IFF_BROADCAST | IFF_LOOPBACK)) != (IFF_UP | IFF_BROADCAST)) continue;
+        found[n++] = ((struct sockaddr_in *)ifa->ifa_broadaddr)->sin_addr.s_addr;
+    }
+    freeifaddrs(list);
+    if (!force && n == nlast && !memcmp(found, last, n * sizeof *found)) return;
+    memcpy(last, found, n * sizeof *found);
+    nlast = n;
+    pb_bcast_set(found, n);
+    if (G.skel) {
+        // entries first, count last: the kernel never reads past what is filled in
+        for (size_t i = 0; i < n; i++) G.skel->bss->cfg.bcast[i] = found[i];
+        G.skel->bss->cfg.n_bcast = (uint32_t)n;
+    }
+}
+
 static void *evt_loop(void *arg)
 {
     (void)arg;
     struct pollfd p[2] = { { ring_buffer__epoll_fd(G.rb), POLLIN, 0 }, { G.stop_fd, POLLIN, 0 } };
-    while (poll(p, 2, -1) >= 0 || errno == EINTR) {
-        if (p[1].revents) break;
-        if (p[0].revents) ring_buffer__consume(G.rb);
+    int rc;
+    while ((rc = poll(p, 2, BCAST_POLL_MS)) >= 0 || errno == EINTR) {
+        if (rc > 0 && p[1].revents) break;
+        if (rc > 0 && p[0].revents) ring_buffer__consume(G.rb);
+        if (rc == 0) {
+            pthread_mutex_lock(&G.lock);
+            if (G.skel) bcast_refresh(false);
+            pthread_mutex_unlock(&G.lock);
+        }
     }
     return NULL;
 }
@@ -189,6 +227,7 @@ int pb_bpf_start(const struct pb_bpf_cfg *cfg, pb_event_cb cb)
     c->netns = netns_cookie();
     if (!c->netns) pb_core_log("kernel has no SO_NETNS_COOKIE: connections from other network namespaces are not isolated");
 
+    bcast_refresh(true);      // a fresh skeleton has an empty list
     if (!attach_all(cgfd)) goto out;
 
     G.cb = cb;

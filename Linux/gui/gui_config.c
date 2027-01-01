@@ -442,8 +442,9 @@ bool profile_export(const Profile *prof, const char *path, char *err, size_t err
 
 static bool name_storable(const char *name) {
     char *file = pbp_filename_for(name);
+    bool ok = file != NULL;     // read before the free: the pointer is indeterminate afterwards
     free(file);
-    return file != NULL;
+    return ok;
 }
 
 // the profile is named after the file (or the "Name" it carries), made unique if needed

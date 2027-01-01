@@ -937,17 +937,39 @@ static void note_refusal(uid_t uid)
     refusals[slot].suppressed = 0;
 }
 
+// Called from the accept loop and from every window's reader thread, so only the _r lookups: getgrnam and getpwuid
+// share one static buffer. Each lookup has its own buffer, grown on ERANGE (a group with very many members) up to 1 MiB.
 static bool uid_allowed(uid_t uid)
 {
     if (uid == 0) return true;
-    struct group *g = getgrnam(GROUP_NAME);
-    if (!g) return false;
-    struct passwd *pw = getpwuid(uid);
-    if (!pw) return false;
-    if (pw->pw_gid == g->gr_gid) return true;
-    for (char **mem = g->gr_mem; mem && *mem; mem++)
-        if (strcmp(*mem, pw->pw_name) == 0) return true;
-    return false;
+    char *gbuf = NULL, *pbuf = NULL;
+    struct group gr, *g = NULL;
+    struct passwd pw, *p = NULL;
+    int e = ERANGE;
+    for (size_t size = 4096; e == ERANGE && size <= (1u << 20); size *= 2) {
+        char *nb = realloc(gbuf, size);
+        if (!nb) break;
+        gbuf = nb;
+        e = getgrnam_r(GROUP_NAME, &gr, gbuf, size, &g);
+    }
+    bool ok = false;
+    if (e == 0 && g) {
+        e = ERANGE;
+        for (size_t size = 1024; e == ERANGE && size <= (1u << 20); size *= 2) {
+            char *nb = realloc(pbuf, size);
+            if (!nb) break;
+            pbuf = nb;
+            e = getpwuid_r(uid, &pw, pbuf, size, &p);
+        }
+        if (e == 0 && p) {
+            ok = p->pw_gid == g->gr_gid;
+            for (char **mem = g->gr_mem; mem && *mem && !ok; mem++)
+                if (strcmp(*mem, p->pw_name) == 0) ok = true;
+        }
+    }
+    free(gbuf);
+    free(pbuf);
+    return ok;
 }
 
 static int open_listener(const char *path)

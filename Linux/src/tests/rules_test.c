@@ -76,6 +76,19 @@ int main(void)
     CHECK(pb_implicit_direct(AF_INET, (a4(a, "224.0.0.251"), a), 5353, IPPROTO_UDP, true));
     CHECK(!pb_implicit_direct(AF_INET, (a4(a, "8.8.8.8"), a), 53, IPPROTO_UDP, true));
     CHECK(pb_implicit_direct(AF_INET, (a4(a, "8.8.8.8"), a), 53, IPPROTO_UDP, false));
+    CHECK(pb_implicit_direct(AF_INET, (a4(a, "169.254.169.254"), a), 80, IPPROTO_TCP, true));
+    CHECK(!pb_implicit_direct(AF_INET, (a4(a, "169.253.1.1"), a), 80, IPPROTO_TCP, true));
+    {   // 192.168.1.255 is the broadcast of a /24; 10.20.0.255 is an ordinary host on a /23 and must not be direct
+        uint32_t b; uint8_t t[16];
+        a4(t, "192.168.1.255"); memcpy(&b, t + 12, 4);
+        CHECK(!pb_implicit_direct(AF_INET, t, 9999, IPPROTO_UDP, true));
+        pb_bcast_set(&b, 1);
+        CHECK(pb_implicit_direct(AF_INET, t, 9999, IPPROTO_UDP, true));
+        CHECK(!pb_implicit_direct(AF_INET, (a4(t, "10.20.0.255"), t), 9999, IPPROTO_UDP, true));
+        pb_bcast_set(NULL, 0);
+        a4(t, "192.168.1.255");
+        CHECK(!pb_implicit_direct(AF_INET, t, 9999, IPPROTO_UDP, true));
+    }
     CHECK(pb_implicit_direct(AF_INET6, (a6(a, "::1"), a), 80, IPPROTO_TCP, true));
     CHECK(!pb_implicit_direct(AF_INET6, (a6(a, "2001:db8::1"), a), 80, IPPROTO_TCP, true));
     // ---- domain rules
