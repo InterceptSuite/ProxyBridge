@@ -36,10 +36,12 @@ jobs:
     
     # compile check only: no secrets, certificates or profiles, so it is safe for pull requests from forks.
     # signed and notarized builds are made by release-mac.yml
-    - name: Create empty signing xcconfigs
+    - name: Use the public xcconfig templates
       run: |
         cd MacOS/ProxyBridge
-        touch Signing-Config-app.xcconfig Signing-Config-ext.xcconfig
+        # the templates hold the module and bundle names both targets need, and no secrets
+        cp proxybridge-app.xcconfig Signing-Config-app.xcconfig
+        cp proxybridge-ext.xcconfig Signing-Config-ext.xcconfig
 
     - name: Build Universal Binary (unsigned)
       run: |
