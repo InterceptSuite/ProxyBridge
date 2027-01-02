@@ -841,6 +841,31 @@ static void handle(struct client *c, pb_msg *m)
 
 static bool uid_allowed(uid_t uid);
 
+// Without Start at Boot, routing belongs to the window that asked for it. A window that exits cleanly stops the engine itself; one
+// that is killed or crashes cannot, so when the last window is gone the service does it, or the selected programs would keep being
+// redirected with nobody to stop it. A window that connects meanwhile is seen under engine_mu, and its own start waits for us.
+static void stop_if_abandoned(void)
+{
+    char *active = NULL;
+    bool updates = true, at_boot = false;
+    if (read_settings(&active, &updates, &at_boot) != 0) at_boot = true;      // cannot tell: keep routing rather than cut a server off
+    free(active);
+    if (at_boot) return;
+    pthread_mutex_lock(&engine_mu);
+    pthread_mutex_lock(&clients_mu);
+    bool idle = nclients == 0;
+    pthread_mutex_unlock(&clients_mu);
+    pthread_mutex_lock(&state_mu);
+    bool running = engine_running;
+    engine_running = engine_running && !idle;
+    pthread_mutex_unlock(&state_mu);
+    if (idle && running) {
+        ProxyBridge_Stop();
+        dlog("the last window is gone and Start at Boot is off: the engine was stopped, traffic goes direct");
+    }
+    pthread_mutex_unlock(&engine_mu);
+}
+
 static void *reader_main(void *arg)
 {
     struct client *c = arg;
@@ -894,6 +919,7 @@ static void *reader_main(void *arg)
     pthread_mutex_unlock(&c->mu);
     shutdown(c->fd, SHUT_RDWR);
     update_logging();
+    stop_if_abandoned();
     if (atomic_fetch_sub(&c->refs, 1) == 1) {
         for (struct outmsg *m = c->head; m;) { struct outmsg *n = m->next; free(m->frame); free(m); m = n; }
         close(c->fd);
